@@ -111,8 +111,10 @@ public class Resources {
 	private ThemedResourceCache<Drawable.ConstantState> mDrawableCacheInternal = new ThemedResourceCache<Drawable.ConstantState>() {
 		@Override
 		protected boolean shouldInvalidateEntry(Drawable.ConstantState entry, int configChanges) {
-			// TODO Auto-generated method stub
-			throw new UnsupportedOperationException("Unimplemented method 'shouldInvalidateEntry'");
+			/* AOSP DrawableCache: keep the entry unless its changing
+			 * configurations intersect the config change (same rule
+			 * ConfigurationBoundResourceCache in this package uses). */
+			return Configuration.needNewResources(configChanges, entry.getChangingConfigurations());
 		}
 	};
 	/*package*/ Object mDrawableCache = Build.VERSION.SDK_INT < 23
@@ -122,8 +124,8 @@ public class Resources {
 	/*package*/ final ThemedResourceCache<Drawable.ConstantState> mColorDrawableCache = new ThemedResourceCache<Drawable.ConstantState>() {
 		@Override
 		protected boolean shouldInvalidateEntry(Drawable.ConstantState entry, int configChanges) {
-			// TODO Auto-generated method stub
-			throw new UnsupportedOperationException("Unimplemented method 'shouldInvalidateEntry'");
+			/* AOSP DrawableCache, see mDrawableCacheInternal above. */
+			return Configuration.needNewResources(configChanges, entry.getChangingConfigurations());
 		}
 	};
 	/*package*/ boolean mPreloading;
@@ -805,7 +807,18 @@ public class Resources {
 	 * @throws NotFoundException Throws NotFoundException if the given ID does not exist.
 	 *
 	 */
-	public Movie getMovie(int id) throws NotFoundException { /*
+	public Movie getMovie(int id) throws NotFoundException {
+		/* Movie (queue item 255): AOSP's body is the commented-out code
+		 * below — openRawResource + Movie.decodeStream — and
+		 * Movie.decodeStream returns **null** for data that is not an
+		 * animated GIF. ATL has no Movie class to decode with (the
+		 * placeholder `Movie` in this file only keeps the signature
+		 * compiling) and no GIF decoder, so null is exactly AOSP's
+		 * answer for anything ATL could be handed. The gap is the other
+		 * case — a real animated GIF, where AOSP would return a decoded
+		 * Movie: **gap: android.graphics.Movie / GIF decoding** (an API
+		 * deprecated upstream since API 28). */
+		/*
 	     InputStream is = openRawResource(id);
 	     Movie movie = Movie.decodeStream(is);
 	     try {
@@ -1521,7 +1534,18 @@ public class Resources {
 
 		private final AssetManager mAssets;
 
-		public void rebase() {}
+		public void rebase() {
+			/* AOSP re-loads the theme's resources for its current
+			 * configuration overrides (recreateAssociatedResources +
+			 * onThemeChanged); it exists so a caller can re-resolve
+			 * attributes after the configuration changed underneath the
+			 * theme (queue item 213). ATL's Theme is a live GTK theme
+			 * handle whose values are resolved on each getResourceValue
+			 * call against the process-wide configuration — there is no
+			 * per-theme configuration state to rebase against (ATL never
+			 * reconfigures a running process; that is the same gap as
+			 * the ComponentCallbacks contract). */
+		}
 
 		public Drawable getDrawable(int resId) {
 			return Resources.this.getDrawable(resId, this);
@@ -1614,6 +1638,13 @@ public class Resources {
 	 * @return Theme The newly created Theme container.
 	 */
 	public final Theme newTheme() {
+		/* AOSP: `Theme t = new Theme(); t.mAssets = mAssets; t.mValue =
+		 * mValue; return t;` — a fresh empty theme container bound to
+		 * these Resources, which is what the fork's Theme() does (it
+		 * copies mAssets and allocates a native theme through
+		 * mAssets.createTheme()). Flagged as "constant instead of state"
+		 * (queue item 201); it is not: a new object per call is AOSP's
+		 * documented behaviour. */
 		return new Theme();
 	}
 

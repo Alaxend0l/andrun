@@ -39,6 +39,7 @@ import android.util.SparseArray;
 import android.util.StateSet;
 import android.util.TypedValue;
 import android.view.WindowInsets;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.animation.Animation;
 import android.view.autofill.AutofillId;
 import android.view.inputmethod.EditorInfo;
@@ -395,6 +396,11 @@ public class View implements Drawable.Callback {
 	 */
 	public static final int HAPTIC_FEEDBACK_ENABLED = 0x10000000;
 
+	/* performHapticFeedback flags (AOSP values; were absent from the
+	 * fork, so apps referencing them hit NoSuchFieldError). */
+	public static final int FLAG_SUPPRESS_HAPTIC = 0x00000001;
+	public static final int FLAG_TACTILE_FEEDBACK_DISABLED = 0x00000002;
+
 	/**
 	 * <p>Indicates that the view hierarchy should stop saving state when
 	 * it reaches this view.  If state saving is initiated immediately at
@@ -574,6 +580,10 @@ public class View implements Drawable.Callback {
 	 * @see #getOverScrollMode()
 	 * @see #setOverScrollMode(int)
 	 */
+	public static final int FOCUS_BEFORE_DESCENDANTS = 0x00020000;
+	public static final int FOCUS_AFTER_DESCENDANTS = 0x00040000;
+	public static final int FOCUS_BLOCK_DESCENDANTS = 0x00010000;
+
 	public static final int OVER_SCROLL_ALWAYS = 0;
 
 	/**
@@ -699,11 +709,18 @@ public class View implements Drawable.Callback {
 	}
 
 	public interface OnGenericMotionListener {
-		// TODO
+		/* AOSP's shape (queue item 295) — apps implement this interface,
+		 * it had been a TODO stub with no method here. */
+		boolean onGenericMotion(View v, MotionEvent event);
 	}
 
 	public interface OnSystemUiVisibilityChangeListener {
-		// TODO
+		/* AOSP's shape (queue item 277) — apps implement this interface,
+		 * it had been a TODO stub here. Fires when the system bars'
+		 * visibility changes; ATL has no system bars (noted at
+		 * setSystemUiVisibility), so it can never fire — see
+		 * setOnSystemUiVisibilityChangeListener. */
+		void onSystemUiVisibilityChange(int visibility);
 	}
 
 	public static interface OnKeyListener {
@@ -715,11 +732,16 @@ public class View implements Drawable.Callback {
 	}
 
 	public interface OnHoverListener {
-		// TODO
+		/* AOSP signature (was `// TODO`, so the listener a hover chain
+		 * should call had no method to call - queue item 158). */
+		boolean onHover(View v, MotionEvent event);
 	}
 
 	public interface OnApplyWindowInsetsListener {
-		// TODO
+		/* AOSP callback (the body here used to be `// TODO`, so apps
+		 * registering a listener had it stored nowhere and called
+		 * nowhere). */
+		WindowInsets onApplyWindowInsets(View v, WindowInsets insets);
 	}
 
 	public interface OnLayoutChangeListener {
@@ -731,7 +753,10 @@ public class View implements Drawable.Callback {
 	}
 
 	public interface OnFocusChangeListener {
-		// TODO
+		/* AOSP signature (was `// TODO`, i.e. no method at all, so a
+		 * stored listener had nothing to be called on - queue item 187).
+		 * App classes implement this shape already. */
+		void onFocusChange(View v, boolean hasFocus);
 	}
 
 	public interface OnCreateContextMenuListener {
@@ -745,7 +770,12 @@ public class View implements Drawable.Callback {
 		 *            context menu should be shown. This information will vary
 		 *            depending on the class of v.
 		 */
-		//void onCreateContextMenu(ContextMenu menu, View v, ContextMenuInfo menuInfo);
+		/* Declared with AOSP's shape (queue item 244) — the parameter type
+		 * here is ContextMenu.ContextMenuInfo, where AOSP names its own
+		 * View.ContextMenuInfo (a class the fork does not declare because
+		 * it has no context-menu machinery to fill one; see
+		 * setOnCreateContextMenuListener below). */
+		void onCreateContextMenu(ContextMenu menu, View v, ContextMenu.ContextMenuInfo menuInfo);
 	}
 
 	public interface OnDragListener {}
@@ -978,6 +1008,10 @@ public class View implements Drawable.Callback {
 	private boolean fitsSystemWindows = false;
 
 	private Drawable background;
+	private CharSequence contentDescription;
+	private AccessibilityDelegate accessibilityDelegate;
+	private boolean willNotDraw = false;
+	private int layoutDirection = LAYOUT_DIRECTION_LTR;
 	private int backgroundTint = 0;
 	private int mForegroundGravity = Gravity.START | Gravity.TOP;
 
@@ -991,6 +1025,9 @@ public class View implements Drawable.Callback {
 
 	private boolean atl_enabled = true;
 	private boolean atl_focusable = true;
+	/* AOSP default is false; ATL keeps the state so hasFocusable and the
+	 * API-26 getters answer truthfully (queue item 108). */
+	private boolean atl_focusable_in_touch_mode = false;
 
 	private Handler handler;
 
@@ -1229,6 +1266,9 @@ public class View implements Drawable.Callback {
 
 	@Export
 	public void draw(Canvas canvas) {
+		/* queue item 257: AOSP clears its dirty flags as the view draws;
+		 * this is ATL's draw entry (called from GTK's draw pass). */
+		atl_dirty = false;
 		if (canvas instanceof GskCanvas)
 			native_drawBackground(widget, ((GskCanvas)canvas).snapshot);
 		onDraw(canvas);
@@ -1370,7 +1410,17 @@ public class View implements Drawable.Callback {
 		on_scroll_change_listener = l;
 	}
 
-	public /*native*/ void setOnSystemUiVisibilityChangeListener(OnSystemUiVisibilityChangeListener l) {}
+	/* System-UI visibility listener (queue item 277): AOSP stores it in
+	 * its ListenerInfo and fires it whenever the system bars' visibility
+	 * changes. ATL has no system bars (noted at setSystemUiVisibility),
+	 * so the visibility is always 0 and can never change — the listener
+	 * is kept as real API state (callers and androidx read listener pairs
+	 * back), with nothing that could fire it. */
+	private OnSystemUiVisibilityChangeListener on_system_ui_visibility_listener = null;
+
+	public void setOnSystemUiVisibilityChangeListener(OnSystemUiVisibilityChangeListener l) {
+		on_system_ui_visibility_listener = l;
+	}
 	public final int getWidth() {
 		return right - left;
 	}
@@ -1399,6 +1449,13 @@ public class View implements Drawable.Callback {
 
 	protected native void native_drawBackground(long widget, long snapshot);
 	protected native void native_drawContent(long widget, long snapshot);
+	/* queue item 292: this View-side body is AOSP's placeholder —
+	 * drawChildren is ViewGroup territory: ViewGroup re-declares
+	 * native_drawChildren as a real native method and the JNI
+	 * implementation lives in api-impl-jni/views/
+	 * android_view_ViewGroup.c; a plain View has no children, so the
+	 * dispatchDraw above reaching this empty body is the correct
+	 * no-op. */
 	protected void native_drawChildren(long widget, long snapshot) {} // override in ViewGroup
 
 	/* should be called from onTouchEvent() of GtkWidget implementations */
@@ -1408,19 +1465,52 @@ public class View implements Drawable.Callback {
 
 	// --- stubs
 
-	public void setContentDescription(CharSequence contentDescription) {}
+	public void setContentDescription(CharSequence contentDescription) {
+		/* AOSP keeps it for a11y; ATL has no a11y backend, but apps and
+		 * libraries read getContentDescription() back (state save/restore,
+		 * custom a11y code), so the value is kept. */
+		this.contentDescription = contentDescription;
+	}
 
 	public void setId(int id) {
 		this.id = id;
 	}
 
-	public void setOnKeyListener(OnKeyListener l) {}
+	/* Key listener (queue item 191): the setter was empty, so a listener
+	 * registered for keyboard input was stored nowhere and called
+	 * nowhere. AOSP's dispatchKeyEventNoClient asks mOnKeyListener for
+	 * the event before the view handles it itself. */
+	private OnKeyListener on_key_listener = null;
+
+	public void setOnKeyListener(OnKeyListener l) {
+		on_key_listener = l;
+	}
 
 	public void setFocusable(boolean focusable) {
 		atl_focusable = focusable;
 	}
-	public void setFocusable(int focusable) {}
-	public void setFocusableInTouchMode(boolean focusableInTouchMode) {}
+	public void setFocusable(int focusable) {
+		/* AOSP ViewFocusFlags: NOT_FOCUSABLE=0, FOCUSABLE=1,
+		 * FOCUSABLE_AUTO=-1 (framework decides); ATL has no automatic
+		 * focus policy, AUTO falls back to ATL's default (focusable). */
+		if (focusable == -1) /* FOCUSABLE_AUTO */
+			atl_focusable = true;
+		else
+			atl_focusable = focusable == 1; /* FOCUSABLE */
+	}
+	public void setFocusableInTouchMode(boolean focusableInTouchMode) {
+		atl_focusable_in_touch_mode = focusableInTouchMode;
+	}
+
+	/* AOSP API 26 getter pair for the flags above; isFocusable() already
+	 * returns ATL's focusable state. */
+	public boolean getFocusable() {
+		return atl_focusable;
+	}
+
+	public boolean getFocusableInTouchMode() {
+		return atl_focusable_in_touch_mode;
+	}
 	public final boolean requestFocus() {
 		return requestFocus(View.FOCUS_DOWN);
 	}
@@ -1435,7 +1525,13 @@ public class View implements Drawable.Callback {
 		return false;
 	}
 	public final boolean requestFocusFromTouch() {
-		// TODO: if (isInTouchMode()) leave touch mode
+		/* AOSP leaves touch mode first (ViewRootImpl.ensureVisible +
+		 * clearGlobalFocusCount) and then takes focus with FOCUS_DOWN.
+		 * ATL has no touch-mode state to leave: isInTouchMode() is false
+		 * here because focus is owned by GTK (queue item 88's finding),
+		 * which is exactly the branch AOSP takes when not in touch mode,
+		 * so the fork's requestFocus(FOCUS_DOWN) is the faithful path
+		 * (queue item 205's TODO resolved, not left dangling). */
 		return requestFocus(View.FOCUS_DOWN);
 	}
 	private native void nativeRequestFocus(long widget, int direction);
@@ -1476,7 +1572,23 @@ public class View implements Drawable.Callback {
 		dispatchSetPressed(pressed);
 	}
 
-	protected void dispatchSetPressed(boolean pressed) {}
+	/* The overridable hook AOSP's setPressed() calls (ViewGroup overrides
+	 * it to propagate, and the fork's ViewGroup already does). AOSP's own
+	 * body re-applies the flag, refreshes the drawable state and
+	 * invalidates — that last part was missing here, so a pressed state
+	 * changed Android-side state without ever scheduling the repaint that
+	 * shows it (queue item 260). A subclass that overrides this and calls
+	 * super now gets AOSP's behaviour, which setPressed alone did not
+	 * provide. */
+	protected void dispatchSetPressed(boolean pressed) {
+		if (pressed) {
+			privateFlags |= PFLAG_PRESSED;
+		} else {
+			privateFlags &= ~PFLAG_PRESSED;
+		}
+		refreshDrawableState();
+		invalidate();
+	}
 
 	public boolean isPressed() {
 		return (privateFlags & PFLAG_PRESSED) == PFLAG_PRESSED;
@@ -1503,6 +1615,9 @@ public class View implements Drawable.Callback {
 		}
 	}
 
+	/* AOSP's View-base body is literally empty (queue item 293) — the
+	 * hook exists for subclasses (ViewGroup.setSelected propagates it to
+	 * children, which the fork already overrides below). */
 	protected void dispatchSetSelected(boolean selected) {}
 
 	public boolean isSelected() {
@@ -1519,6 +1634,9 @@ public class View implements Drawable.Callback {
 		}
 	}
 
+	/* Same as dispatchSetSelected above: AOSP's View-base body is
+	 * literally empty (queue item 294); ViewGroup overrides it to
+	 * propagate activation to children. */
 	protected void dispatchSetActivated(boolean activated) {}
 
 	public boolean isActivated() {
@@ -1568,14 +1686,21 @@ public class View implements Drawable.Callback {
 	}
 
 	public void scheduleDrawable(Drawable drawable, Runnable runnable, long time) {
-		postDelayed(runnable, time - SystemClock.uptimeMillis());
+		/* AOSP posts the frame callbacks with the drawable as the handler
+		 * token so unscheduleDrawable(drawable) can drop all of them. */
+		if (runnable != null)
+			getHandler().postAtTime(runnable, drawable, time - SystemClock.uptimeMillis());
 	}
 
 	public void unscheduleDrawable(Drawable drawable, Runnable runnable) {
-		/* TODO */
+		if (runnable != null && drawable != null)
+			getHandler().removeCallbacks(runnable, drawable);
 	}
 
-	public void unscheduleDrawable(Drawable drawable) {}
+	public void unscheduleDrawable(Drawable drawable) {
+		if (drawable != null)
+			getHandler().removeCallbacksAndMessages(drawable);
+	}
 
 	public void invalidate(Rect dirty) {
 		invalidate();
@@ -1592,6 +1717,9 @@ public class View implements Drawable.Callback {
 	// called from native code for GTK widgets or from invalidate() for Java widgets
 	@Export
 	private void propagateInvalidation() {
+		/* queue item 257: this is the fork's invalidation funnel, so it is
+		 * where AOSP's PFLAG_DIRTY would be raised. */
+		atl_dirty = true;
 		for (View child = this; child.parent instanceof View; child = (View)child.parent)
 			child.parent.onDescendantInvalidated(child, this);
 	}
@@ -1638,7 +1766,22 @@ public class View implements Drawable.Callback {
 	public void getHitRect(Rect outRect) {
 		outRect.set(left, top, right, bottom);
 	}
-	public final boolean getLocalVisibleRect(Rect r) { return false; }
+	public final boolean getLocalVisibleRect(Rect r) {
+		/* AOSP fills r with the visible portion of the view in the
+		 * view's own coordinates (its (0,0) is the view's top-left) and
+		 * answers whether anything is visible (queue item 224). ATL's
+		 * geometry source is native_getGlobalVisibleRect (the view's
+		 * corners in window space, see getGlobalVisibleRect below — it
+		 * does not clip against ancestors, an existing gap shared here);
+		 * in local space the unclipped answer is simply the view's own
+		 * bounds. */
+		if (!native_getGlobalVisibleRect(widget, r) || r.width() <= 0 || r.height() <= 0) {
+			r.setEmpty();
+			return false;
+		}
+		r.set(0, 0, getWidth(), getHeight());
+		return true;
+	}
 
 	@Export
 	public final int getScrollX() {
@@ -1664,7 +1807,14 @@ public class View implements Drawable.Callback {
 	}
 
 	protected int computeVerticalScrollOffset() {
-		return -1;
+		/* AOSP base View returns mScrollY (the fork returned -1; nothing
+		 * in the fork consumed the sentinel and Scrollbar code paths
+		 * call this too). */
+		return scrollY;
+	}
+
+	protected int computeHorizontalScrollOffset() {
+		return scrollX;
 	}
 
 	protected void onScrollChanged(int l, int t, int oldl, int oldt) {
@@ -1685,10 +1835,21 @@ public class View implements Drawable.Callback {
 	}
 
 	public boolean performHapticFeedback(int feedbackConstant, int flags) {
-		// arbitrary; TODO: better mimic what AOSP does
+		/* Queue item 136: the old body vibrated for an arbitrary 10 ms
+		 * and returned true regardless of flags. AOSP gates on
+		 * FLAG_TACTILE_FEEDBACK_DISABLED / FLAG_SUPPRESS_HAPTIC (return
+		 * false, do nothing) and returns whether the haptic was
+		 * performed. ATL's only haptic output is a plain vibrate via
+		 * the Vibrator service - duration granularity (HapticFeedback-
+		 * Constants map to patterns on real devices) is a separate gap. */
+		if ((flags & (FLAG_SUPPRESS_HAPTIC | FLAG_TACTILE_FEEDBACK_DISABLED)) != 0)
+			return false;
+		/* queue item 268: AOSP's first gate is the per-view flag. */
+		if (!isHapticFeedbackEnabled())
+			return false;
 		Vibrator vibrator = (Vibrator)getContext().getSystemService("vibrator");
 		vibrator.vibrate(10);
-		return true; // FIXME why is it not void
+		return true;
 	}
 
 	public int getPaddingLeft() {
@@ -1733,10 +1894,48 @@ public class View implements Drawable.Callback {
 		});
 	}
 
-	public void setOnGenericMotionListener(View.OnGenericMotionListener l) {}
+	/* Generic-motion listener (queue item 295): AOSP stores it in its
+	 * ListenerInfo and dispatchGenericMotionEvent calls it before the
+	 * onGenericMotionEvent fallback. Observable here: ATL's GTK scroll
+	 * controller feeds real scroll/gesture events through
+	 * dispatchGenericMotionEvent (api-impl-jni/views/android_view_View.c),
+	 * so an app that registered a listener via this setter previously got
+	 * nothing and now gets AOSP's order. */
+	private OnGenericMotionListener on_generic_motion_listener = null;
+
+	public void setOnGenericMotionListener(View.OnGenericMotionListener l) {
+		on_generic_motion_listener = l;
+	}
+
+	/* AOSP returns the window's token, shared by every view in it; an ATL
+	 * process has one window, so one token for all views (InputMethodManager
+	 * and friends compare tokens by identity). Was a fresh Binder per call. */
+	private static final IBinder windowToken = new Binder();
+
+	/* AOSP hands out a null token until the view tree is attached to the
+	 * window by ViewRootImpl.setView() - which happens after onCreate -
+	 * and library code depends on that: androidx ViewPager.populate()
+	 * returns early while getWindowToken() == null, so "mutate the
+	 * adapter, then notifyDataSetChanged" sequences during onCreate (AppIntro,
+	 * used by Phonograph Plus' intro) are legal on Android but crashed on
+	 * ATL, which always had a token:
+	 * IllegalStateException "PagerAdapter changed the adapter's contents
+	 * without calling notifyDataSetChanged" (queue item 64).
+	 * ATL has no attach call; a window-driven (JNI) layout of the view or
+	 * an ancestor is the closest equivalent: the GTK allocation that runs
+	 * layoutInternal happens on the first frame, i.e. after onCreate. */
+	private boolean windowTokenAttached = false;
 
 	public IBinder getWindowToken() {
-		return new Binder();
+		/* The token is per window: attached if this view or any ancestor
+		 * has been laid out by the window. */
+		View v = this;
+		while (v != null) {
+			if (v.windowTokenAttached)
+				return windowToken;
+			v = v.parent instanceof View ? (View) v.parent : null;
+		}
+		return null;
 	}
 
 	public void getLocationInWindow(int[] location) {
@@ -1757,9 +1956,26 @@ public class View implements Drawable.Callback {
 		drawableStateChanged();
 	}
 
-	public void setDescendantFocusability(int value) {}
+	/* Descendant focus policy (queue item 137): AOSP stores the flag and
+	 * the focus search consults it. ATL's focus search is GTK's, so the
+	 * flag has no consumer yet, but apps set/read it (e.g. to stop
+	 * children stealing focus before a list is ready) and the setter
+	 * silently dropping it was the finding. The FOCUS_*_DESCENDANTS
+	 * constants were absent from the fork (apps referencing them hit
+	 * NoSuchFieldError); added with AOSP values. */
+	private int descendant_focusability = FOCUS_BEFORE_DESCENDANTS;
 
-	public void setAccessibilityDelegate(AccessibilityDelegate delegate) {}
+	public void setDescendantFocusability(int value) {
+		descendant_focusability = value;
+	}
+
+	public int getDescendantFocusability() {
+		return descendant_focusability;
+	}
+
+	public void setAccessibilityDelegate(AccessibilityDelegate delegate) {
+		accessibilityDelegate = delegate;
+	}
 
 	public static class AccessibilityDelegate {
 		public void sendAccessibilityEvent(View view, int eventType) {}
@@ -1782,7 +1998,7 @@ public class View implements Drawable.Callback {
 	}
 
 	public CharSequence getContentDescription() {
-		return null;
+		return contentDescription;
 	}
 
 	private OnLongClickListener on_long_click_listener = null;
@@ -1809,7 +2025,11 @@ public class View implements Drawable.Callback {
 		this.longclickable = longClickable;
 	}
 
-	public void setOnHoverListener(OnHoverListener listener) {}
+	private OnHoverListener on_hover_listener = null;
+
+	public void setOnHoverListener(OnHoverListener listener) {
+		on_hover_listener = listener;
+	}
 
 	@Export
 	public final void measure(int widthMeasureSpec, int heightMeasureSpec) {
@@ -1822,7 +2042,14 @@ public class View implements Drawable.Callback {
 	}
 
 	public final int getMeasuredState() {
-		return 0;
+		/* AOSP's composition over the measured sizes' state bits (queue
+		 * item 156). ATL's measure path never sets
+		 * MEASURED_STATE_TOO_SMALL (GTK sizes widgets, it does not
+		 * report "wanted more space"), so the value is 0 today - but
+		 * this is now AOSP's formula over real fields rather than a
+		 * hardcoded 0, so it follows if the measure path records it. */
+		return (measuredWidth & MEASURED_STATE_MASK)
+				| ((measuredHeight & MEASURED_STATE_MASK) << MEASURED_HEIGHT_STATE_SHIFT);
 	}
 
 	public static int combineMeasuredStates(int curState, int newState) {
@@ -1831,12 +2058,15 @@ public class View implements Drawable.Callback {
 
 	@Export
 	protected int getSuggestedMinimumHeight() {
-		return getMinimumHeight();
+		/* AOSP: the larger of the explicit minimum and the background's. */
+		return Math.max(getMinimumHeight(),
+		                background != null ? background.getMinimumHeight() : 0);
 	}
 
 	@Export
 	protected int getSuggestedMinimumWidth() {
-		return getMinimumWidth();
+		return Math.max(getMinimumWidth(),
+		                background != null ? background.getMinimumWidth() : 0);
 	}
 
 	/**
@@ -1930,6 +2160,10 @@ public class View implements Drawable.Callback {
 	/** Helper function to be called from GTKs LayoutManager via JNI */
 	@Export
 	private void layoutInternal(int width, int height) {
+		/* Called from the JNI/GTK entry: the window is driving this view's
+		 * layout, which is ATL's moment of "attached to window" (see
+		 * getWindowToken). */
+		windowTokenAttached = true;
 		in_layout = true;
 		// if the layout is triggered from a native widget, we might not have measured yet
 		if (!(parent instanceof ViewGroup) && (width != getMeasuredWidth() || height != getMeasuredHeight())) {
@@ -2004,7 +2238,15 @@ public class View implements Drawable.Callback {
 		native_setBackgroundDrawable(widget, backgroundDrawable != null ? backgroundDrawable.paintable : 0);
 	}
 
-	public int getOverScrollMode() { return 0; }
+	/* Over-scroll state (queue item 147): AOSP default is
+	 * OVER_SCROLL_IF_CONTENT_SCROLLS, not ALWAYS; the setter stored
+	 * nothing and the getter answered 0 (OVER_SCROLL_ALWAYS). State is
+	 * stored now; the glow/stretch effect itself does not exist in ATL. */
+	private int over_scroll_mode = OVER_SCROLL_IF_CONTENT_SCROLLS;
+
+	public int getOverScrollMode() {
+		return over_scroll_mode;
+	}
 
 	public void setFitsSystemWindows(boolean fitsSystemWindows) {
 		if (this.fitsSystemWindows != fitsSystemWindows) {
@@ -2013,9 +2255,26 @@ public class View implements Drawable.Callback {
 		}
 	}
 
-	public void setWillNotDraw(boolean value) {}
+	public void setWillNotDraw(boolean value) {
+		/* AOSP flag: ViewGroup skips its own draw pass. ATL draws through
+		 * GTK, which decides on its own; the value is stored because
+		 * code such as custom ViewGroups queries it back. */
+		willNotDraw = value;
+	}
 
-	public void setScrollContainer(boolean isScrollContainer) {}
+	/* Scroll-container flag (queue item 200): AOSP stores it (from the
+	 * android:scrollable attribute) and isScrollContainer() reports it;
+	 * it drives scroll handling and accessibility focus-scroll. The
+	 * setter dropped it and the getter was not declared at all. */
+	private boolean atl_scroll_container = false;
+
+	public void setScrollContainer(boolean isScrollContainer) {
+		atl_scroll_container = isScrollContainer;
+	}
+
+	public boolean isScrollContainer() {
+		return atl_scroll_container;
+	}
 
 	public boolean removeCallbacks(Runnable action) {
 		getHandler().removeCallbacks(action);
@@ -2034,7 +2293,9 @@ public class View implements Drawable.Callback {
 		}
 	};
 
-	public void setOverScrollMode(int mode) {}
+	public void setOverScrollMode(int mode) {
+		over_scroll_mode = mode;
+	}
 
 	@Export
 	public int getId() { return id; }
@@ -2076,7 +2337,20 @@ public class View implements Drawable.Callback {
 		return true;
 	}
 
-	public void setSaveFromParentEnabled(boolean enabled) {}
+	/* Save-from-parent flag (queue item 194): AOSP stores it in the view's
+	 * flags and the hierarchy save/restore path skips a view whose parent
+	 * disabled it; isSaveFromParentEnabled() is AOSP's public getter,
+	 * absent from the fork. Nothing reads the flag here until the
+	 * saved-state pipeline exists (see saveHierarchyState above). */
+	private boolean atl_save_from_parent_enabled = true;
+
+	public void setSaveFromParentEnabled(boolean enabled) {
+		atl_save_from_parent_enabled = enabled;
+	}
+
+	public boolean isSaveFromParentEnabled() {
+		return atl_save_from_parent_enabled;
+	}
 
 	public void setTag(int key, Object tag) {
 		tags.put(key, tag);
@@ -2102,7 +2376,13 @@ public class View implements Drawable.Callback {
 			on_layout_change_listeners.remove(listener);
 	}
 
-	public void sendAccessibilityEvent(int eventType) {}
+	public void sendAccessibilityEvent(int eventType) {
+		/* AOSP routes through the AccessibilityDelegate; ATL has no
+		 * a11y backend so nothing displays, but the delegate chain is
+		 * now honoured instead of dropped. */
+		if (accessibilityDelegate != null)
+			accessibilityDelegate.sendAccessibilityEvent(this, eventType);
+	}
 
 	public void setMinimumHeight(int minHeight) {
 		this.minHeight = minHeight;
@@ -2136,21 +2416,70 @@ public class View implements Drawable.Callback {
 		}
 	}
 
-	public float getRotation() { return 0.f; }
+	public float getRotation() {
+		return rotation;
+	}
 
-	public void bringToFront() {}
+	public void bringToFront() {
+		/* AOSP: defers to the parent ViewGroup's bringChildToFront, which
+		 * moves the child to the end of the drawing order. Both halves
+		 * were empty in the fork (View.bringToFront and a `// TODO`
+		 * ViewGroup.bringChildToFront), so calls like a popup raising
+		 * itself were silently ignored (queue item 206). Now ViewGroup
+		 * reorders the Java list and the native GTK child. */
+		if (parent instanceof ViewGroup)
+			((ViewGroup) parent).bringChildToFront(this);
+	}
 
 	public boolean isEnabled() { return atl_enabled; }
-	public boolean hasFocus() { return false; }
+	/* AOSP hasFocus: this view *or any descendant* holds focus. GTK's
+	 * focus lives on the wrapper/inner widget of the focused view, so the
+	 * check is "the window's focus widget is inside this view's GTK
+	 * subtree" (queue item 114; used to be constant false, which made
+	 * focus-gating layouts treat every container as unfocused). */
+	public boolean hasFocus() {
+		return nativeHasFocus(widget);
+	}
 	public boolean isLayoutRequested() { return layoutRequested; }
 	public int getBaseline() { return -1; }
-	public boolean hasFocusable() { return false; }
+	/* AOSP hasFocusable: focusable in either mode. This mirrors ATL's
+	 * own focus policy (requestFocus accepts a view when it is
+	 * atl_focusable), not AOSP's flag bookkeeping. */
+	public boolean hasFocusable() {
+		return atl_focusable || atl_focusable_in_touch_mode;
+	}
 	private static native boolean nativeIsFocused(long widget);
+	private static native boolean nativeHasFocus(long widget);
+	private native void nativeClearFocus(long widget);
 	public boolean isFocused() {
 		return nativeIsFocused(widget);
 	}
 
-	public void clearAnimation() {}
+	/* The animation AOSP's startAnimation() leaves running on the view
+	 * (mCurrentAnimation): it stays queryable until it ends or
+	 * clearAnimation() drops it, and setAnimation() sets it without
+	 * starting it. The fork kept no such slot - clearAnimation was empty
+	 * and getAnimation() always answered null, so a caller checking
+	 * "is anything animating this view?" (or getAnimation() before
+	 * restarting it) was told no. ATL has no per-frame animation driver:
+	 * startAnimation() runs the animation synchronously to its end
+	 * (recorded gap), so the slot is filled by startAnimation() and left
+	 * filled, which is the closest honest state, and Animation.hasEnded()
+	 * reports what happened. (queue item 195) */
+	private Animation atl_current_animation = null;
+
+	public void clearAnimation() {
+		atl_current_animation = null;
+		invalidate();
+	}
+
+	public Animation getAnimation() {
+		return atl_current_animation;
+	}
+
+	public void setAnimation(Animation animation) {
+		atl_current_animation = animation;
+	}
 
 	private ViewPropertyAnimator viewPropertyAnimator;
 	public ViewPropertyAnimator animate() {
@@ -2197,9 +2526,30 @@ public class View implements Drawable.Callback {
 
 	@Export
 	public boolean dispatchGenericMotionEvent(MotionEvent event) {
-		return onGenericMotionEvent(event);
+		/* AOSP's order (queue item 295): the OnGenericMotionListener set
+		 * through setOnGenericMotionListener first, then the
+		 * onGenericMotionEvent override as fallback. The listener half
+		 * was missing, so listeners registered through the setter never
+		 * fired although GTK's scroll controller calls this method with
+		 * real ACTION_SCROLL events. */
+		if (on_generic_motion_listener != null
+				&& on_generic_motion_listener.onGenericMotion(this, event)) {
+			return true;
+		}
+		if (onGenericMotionEvent(event)) {
+			return true;
+		}
+		return false;
 	}
 
+	/* Scrollbars (queue item 202): AOSP's returns true when it started a
+	 * scrollbar fade and callers branch on it — the fork's own
+	 * AbsListView.trackMotionScroll (line ~4114) does
+	 * `if (!awakenScrollBars()) invalidate();`. ATL draws no scrollbars of
+	 * its own (the GTK scroll widget is the visible affordance), so there
+	 * is nothing to wake: false, i.e. "no fade started, you handle the
+	 * repaint", is the faithful answer and keeps the caller's fallback
+	 * running. Recorded with the scrollbar gap. */
 	protected boolean awakenScrollBars() { return false; }
 
 	protected native boolean native_getMatrix(long widget, long matrix);
@@ -2243,13 +2593,31 @@ public class View implements Drawable.Callback {
 	public static class BaseSavedState extends AbsSavedState {
 	}
 
-	public void clearFocus() {}
+	public void clearFocus() {
+		/* If this view's GTK subtree holds the window focus, drop it
+		 * (the JNI helper only resets when focus is inside the subtree,
+		 * so an unrelated view is never unfocused). Focus itself stays
+		 * GTK's; Java only ever read it back through hasFocus. */
+		nativeClearFocus(widget);
+	}
 
 	public static View inflate(Context context, int resource, ViewGroup root) {
 		LayoutInflater factory = LayoutInflater.from(context);
 		return factory.inflate(resource, root);
 	}
 
+	/* Hierarchy state save/restore (queue items 179, 184): empty, and that
+	 * is the state of the whole feature rather than a stub to fill: ATL has
+	 * no saved-state pipeline at all — nothing asks an Activity to save its
+	 * state (Activity.onSaveInstanceState(Bundle) has no caller) and nothing
+	 * hands a Bundle of view state back, so there is nothing for these to
+	 * feed or consume. AOSP's version walks the hierarchy keyed by view id
+	 * (View.onSaveInstanceState + ViewGroup.dispatchSaveInstanceState), and
+	 * the fork has neither half — the widget-side SavedState classes that
+	 * would use it are commented out too (see
+	 * android/widget/ExpandableListView.java). **Gap: view saved-state
+	 * pipeline** (needed before these can mean anything); recorded here
+	 * instead of half-implementing a dispatch no caller can exercise. */
 	public void saveHierarchyState(SparseArray<Parcelable> array) {}
 
 	public void setDuplicateParentStateEnabled(boolean enabled) {
@@ -2261,22 +2629,84 @@ public class View implements Drawable.Callback {
 		return callOnClick();
 	}
 
-	public void playSoundEffect(int soundConstant) {}
+	public void playSoundEffect(int soundConstant) {
+		/* AOSP routes this through the ViewRootImpl's window callbacks to
+		 * the audio stack; ATL has neither that callback object nor a
+		 * sound-effect sink (AudioManager.playSoundEffect in the fork is
+		 * an empty stub), so there is nothing to play. Explicit no-op:
+		 * queue item 170 finding. */
+	}
 
 	@Export
 	public void computeScroll() {}
 
+	/* Drawable state animations (queue item 180): AOSP jumps this view's
+	 * drawables' state animators to their end values (ViewGroup overrides it
+	 * to walk the children). ATL's Drawable has no state-animator machinery
+	 * at all — Drawable.jumpToCurrentState is empty and there is no
+	 * StateAnimatorData/animation property list in the fork — so there is no
+	 * animation to jump: the no-op is faithful, recorded with the drawable
+	 * animation gap. */
 	public void jumpDrawablesToCurrentState() {}
 
-	public void setOnFocusChangeListener(View.OnFocusChangeListener l) {}
+	/* Focus listener (queue item 187): the setter dropped the listener and
+	 * the interface had no method (fixed above). State now round-trips and
+	 * getOnFocusChangeListener answers it. Honest gap: nothing calls it
+	 * yet - ATL's focus is owned by GTK (requestFocus/clearFocus go to
+	 * nativeRequestFocus) and the fork has neither View.onFocusChanged nor
+	 * a JNI focus-change callback, so there is no moment to dispatch from.
+	 * Recorded with the input gaps rather than half-wired. */
+	private OnFocusChangeListener on_focus_change_listener = null;
 
-	public boolean hasWindowFocus() { return true; }
+	public void setOnFocusChangeListener(View.OnFocusChangeListener l) {
+		on_focus_change_listener = l;
+	}
 
-	public void setSaveEnabled(boolean enabled) {}
+	/* AOSP: does the window this view is attached to currently have
+	 * focus (queue item 133). Was constant true. Uses GTK's real window
+	 * activation state via a new JNI helper; a detached view has no
+	 * window and answers false like AOSP. */
+	public boolean hasWindowFocus() {
+		return windowTokenAttached && nativeHasWindowFocus(widget);
+	}
+	private static native boolean nativeHasWindowFocus(long widget);
 
-	public boolean willNotDraw() { return false; }
+	/* Save flag (queue item 179's family): AOSP stores it and the
+	 * hierarchy-state save path skips views that cleared it. Nothing reads it
+	 * until the saved-state pipeline exists (see saveHierarchyState above);
+	 * no public getter is declared because AOSP's View has none (it is a
+	 * private flag) and adding a final method risks clashing with an app's
+	 * own method of that name. */
+	private boolean atl_save_enabled = true;
 
-	public void setOnCreateContextMenuListener(View.OnCreateContextMenuListener l) {}
+	public void setSaveEnabled(boolean enabled) {
+		atl_save_enabled = enabled;
+	}
+
+	public boolean willNotDraw() {
+		/* AOSP reads the WILL_NOT_DRAW view flag back (setWillNotDraw
+		 * sets it; ViewGroup subclasses and androidx custom containers
+		 * query it to skip work). The fork already stores the flag in
+		 * setWillNotDraw — only the getter ignored it (queue item 231). */
+		return willNotDraw;
+	}
+
+	/* Context-menu listener (queue item 244): AOSP stores it and makes
+	 * the view long-clickable, because a long press is how Android opens
+	 * the menu; the fork did neither. Stored with the long-clickable
+	 * side kept exactly as AOSP has it, so the view really does take the
+	 * long press. **Gap: context-menu panel machinery** — the fork has
+	 * no showContextMenu/createContextMenu path (no panel manager, and
+	 * Window.hasFeature answers no to everything, queue item 208's
+	 * finding), so nothing can hand the listener a ContextMenu to fill
+	 * in yet; performLongClick below only reaches a long-click listener. */
+	private OnCreateContextMenuListener on_create_context_menu_listener = null;
+
+	public void setOnCreateContextMenuListener(View.OnCreateContextMenuListener l) {
+		if (!isLongClickable())
+			setLongClickable(true);
+		on_create_context_menu_listener = l;
+	}
 
 	protected void onAnimationStart() {}
 
@@ -2285,6 +2715,12 @@ public class View implements Drawable.Callback {
 	public void startAnimation(Animation animation) {
 		if (animation == null)
 			return;
+		/* AOSP keeps the animation on the view as mCurrentAnimation and
+		 * drives it per frame; ATL has no such driver (see the
+		 * atl_current_animation comment above), so the fork runs it
+		 * synchronously and still records it as the view's current
+		 * animation. */
+		atl_current_animation = animation;
 		onAnimationStart();
 		animation.start();
 		onAnimationEnd();
@@ -2297,8 +2733,13 @@ public class View implements Drawable.Callback {
 		rect.bottom = getScrollY() + getHeight();
 	}
 
+	/* AOSP hands out the same Display object for the same screen; a fresh
+	 * one per call breaks identity comparisons. One window per ATL
+	 * process => one Display. */
+	private static final Display singleDisplay = new Display();
+
 	public Display getDisplay() {
-		return new Display();
+		return singleDisplay;
 	}
 
 	private int importantForAccessibility;
@@ -2311,7 +2752,24 @@ public class View implements Drawable.Callback {
 
 	public boolean getFitsSystemWindows() { return fitsSystemWindows; }
 
-	public void setOnApplyWindowInsetsListener(View.OnApplyWindowInsetsListener l) {}
+	private OnApplyWindowInsetsListener on_apply_window_insets_listener;
+
+	public void setOnApplyWindowInsetsListener(View.OnApplyWindowInsetsListener l) {
+		on_apply_window_insets_listener = l;
+	}
+
+	public WindowInsets dispatchApplyWindowInsets(WindowInsets insets) {
+		/* AOSP: listener if set, else onApplyWindowInsets(); a null
+		 * result from the listener means "fully consumed", matched here
+		 * with an empty WindowInsets. ATL has no inset source of its
+		 * own (no system bars), so this runs only when apps dispatch
+		 * manually - the fitsSystemWindows plumbing stays a gap. */
+		if (on_apply_window_insets_listener != null) {
+			WindowInsets r = on_apply_window_insets_listener.onApplyWindowInsets(this, insets);
+			return r != null ? r : new WindowInsets();
+		}
+		return onApplyWindowInsets(insets);
+	}
 
 	public final boolean isFocusable() { return atl_focusable; }
 	public boolean isClickable() { return clickable; }
@@ -2331,7 +2789,15 @@ public class View implements Drawable.Callback {
 		return elevation;
 	}
 
-	public boolean isLaidOut() { return true; }
+	/* AOSP: true once a layout pass has completed for this view (while
+	 * attached). ATL's layout passes are the window-driven one
+	 * (layoutInternal, tracked via the same flag getWindowToken uses) or
+	 * explicit layout() calls (the layouted flag). Queue item 115: it
+	 * claimed true always, so gating in scroll/measure helpers fired
+	 * before anything had been laid out. */
+	public boolean isLaidOut() {
+		return windowTokenAttached || layouted;
+	}
 
 	public void postOnAnimation(Runnable action) {
 		postDelayed(action, 1000 / 60);
@@ -2343,17 +2809,48 @@ public class View implements Drawable.Callback {
 		postDelayed(action, delayMillis);
 	}
 
-	public void setHorizontalScrollBarEnabled(boolean enabled) {}
+	/* Scrollbar enable flags (queue item 220): AOSP stores these (and
+	 * defaults them from the scrollbars styleable — "not drawn by
+	 * default", so false on a bare View, true on its scroll widgets) and
+	 * is…ScrollBarEnabled() reads them back; they gate its own scrollbar
+	 * drawing and awakenScrollBars. ATL draws no scrollbars of its own
+	 * (the GTK scroll widget is the visible affordance — same gap as
+	 * awakenScrollBars), so the flags gate nothing yet, but callers set
+	 * and read them back. */
+	private boolean atl_horizontal_scroll_bar_enabled = false;
+	private boolean atl_vertical_scroll_bar_enabled = false;
 
-	public void setVerticalScrollBarEnabled(boolean enabled) {}
+	public void setHorizontalScrollBarEnabled(boolean enabled) {
+		atl_horizontal_scroll_bar_enabled = enabled;
+	}
+
+	public boolean isHorizontalScrollBarEnabled() {
+		return atl_horizontal_scroll_bar_enabled;
+	}
+
+	public void setVerticalScrollBarEnabled(boolean enabled) {
+		atl_vertical_scroll_bar_enabled = enabled;
+	}
+
+	public boolean isVerticalScrollBarEnabled() {
+		return atl_vertical_scroll_bar_enabled;
+	}
 
 	public void postInvalidateOnAnimation() {
 		postInvalidate();
 	}
 
+	/* Padding-is-relative flag (queue item 226): AOSP sets it in
+	 * setPaddingRelative and isPaddingRelative() reads it back (padding
+	 * accessors then treat left/right as start/end). The fork mapped
+	 * start/end onto left/right — fine for its always-LTR view — but
+	 * dropped the flag, so the pair never round-tripped. */
+	private boolean atl_padding_relative = false;
+
 	public void setPaddingRelative(int start, int top, int end, int bottom) {
 		// This View is always LTR (getLayoutDirection() returns LAYOUT_DIRECTION_LTR),
 		// so start maps to left and end maps to right.
+		atl_padding_relative = true;
 		setPadding(start, top, end, bottom);
 	}
 
@@ -2362,7 +2859,15 @@ public class View implements Drawable.Callback {
 		return nativeIsAttachedToWindow(widget);
 	}
 
-	public void requestApplyInsets() {}
+	/* AOSP asks the window to re-dispatch insets (queue item 128). ATL
+	 * has no system bar insets, but the re-dispatch itself is real:
+	 * listener/onApplyWindowInsets chains (dispatchApplyWindowInsets is
+	 * already implemented) get re-run against ATL's empty insets, which
+	 * is what an attached window with no bars would send. */
+	public void requestApplyInsets() {
+		if (windowTokenAttached)
+			dispatchApplyWindowInsets(new WindowInsets());
+	}
 
 	public View getRootView() {
 		View view = this;
@@ -2410,31 +2915,100 @@ public class View implements Drawable.Callback {
 		}
 	}
 
-	public boolean isShown() { return true; }
+	/* Queue item 174: was constant true. AOSP's walk (this and every
+	 * ancestor VISIBLE, and attached: the chain must end at a non-View
+	 * parent). ATL's chain ends at WindowManagerImpl.WindowViewParent
+	 * (set in addView, view.parent = ...), the same role AOSP's
+	 * ViewRootImpl plays, so the AOSP walk works verbatim - a detached
+	 * view (parent null) correctly answers false. */
+	public boolean isShown() {
+		View current = this;
+		do {
+			if (current.getVisibility() != VISIBLE)
+				return false;
+			ViewParent parent = current.parent;
+			if (parent == null)
+				return false; // not attached to a window
+			if (!(parent instanceof View))
+				return true;
+			current = (View) parent;
+		} while (true);
+	}
 
 	public int getWindowVisibility() { return VISIBLE; }
 
 	public float getAlpha() { return alpha; }
 
-	public View findFocus() { return this; }
+	public View findFocus() {
+		/* AOSP: the view in this subtree that holds focus (isFocused()
+		 * is this view itself; hasFocus() covers descendants). The fork
+		 * answered `this` unconditionally, so Activity.getCurrentFocus
+		 * and androidx focus helpers could not trust it (queue item
+		 * 238). Focus is GTK's (queue item 88's finding) but the fork
+		 * answers it per view (nativeIsFocused/nativeHasFocus, queue
+		 * item 114's work). ViewGroup overrides this to recurse. */
+		return isFocused() ? this : null;
+	}
 
 	public int getMinimumHeight() { return minHeight; }
 	public int getMinimumWidth() { return minWidth; }
 
-	public boolean isNestedScrollingEnabled() { return false; }
+	/* AOSP default is true; state read back by isNestedScrollingEnabled
+	 * (queue item 126). ATL's View has no nested scroll machinery
+	 * itself, but scroll containers and gesture code gate on this
+	 * flag, and the old pair (empty setter, false getter) made every
+	 * container report nested scrolling off. */
+	private boolean nested_scrolling_enabled = true;
 
-	public void setClipToOutline(boolean clipToOutline) {}
+	public boolean isNestedScrollingEnabled() {
+		return nested_scrolling_enabled;
+	}
 
-	public boolean hasTransientState() { return false; }
+	/* Transient state (queue item 193): AOSP reference-counts it (every
+	 * setHasTransientState(true) paired with a later false) and
+	 * hasTransientState() reports count > 0; the fork kept neither, so an
+	 * adapter asking "is this item view mid-animation/selection?" always got
+	 * "no". ATL has no view-recycling pool to consume the answer and AOSP's
+	 * propagation of the flag to the parents (requestParentHasTransientState)
+	 * is not implemented — recorded with the recycling gap — but the count
+	 * and the query are real state now, including AOSP's clamp at 0. */
+	private int atl_transient_state_count = 0;
+
+	public boolean hasTransientState() {
+		return atl_transient_state_count > 0;
+	}
 
 	public final void cancelPendingInputEvents() {
 		cancelLongPress();
 	}
 
-	public ViewOutlineProvider getOutlineProvider() { return new ViewOutlineProvider(); }
-	public void setOutlineProvider(ViewOutlineProvider provider) {}
+	/* Outline provider (queue item 130): AOSP default is BACKGROUND, and
+	 * the old getter invented a fresh object on every call (so provider
+	 * identity comparisons failed). State is now stored with the AOSP
+	 * default. No render-node outline is drawn in ATL yet (that plus
+	 * clipToOutline consumption is the same rendering follow-up), so
+	 * invalidateOutline (queue item 120) has nothing to recompute: it
+	 * stays a documented no-op rather than an unexplained empty body. */
+	private ViewOutlineProvider outline_provider = ViewOutlineProvider.BACKGROUND;
+
+	public ViewOutlineProvider getOutlineProvider() {
+		return outline_provider;
+	}
+	public void setOutlineProvider(ViewOutlineProvider provider) {
+		outline_provider = provider;
+	}
+
+	public void invalidateOutline() {
+		/* AOSP recomputes the render-node outline from
+		 * getOutlineProvider(); ATL draws no outlines and no clip
+		 * consumes them yet, so there is nothing to recompute. Kept as
+		 * an explicit no-op: the queue item 120 finding. */
+	}
+
+	private StateListAnimator atl_state_list_animator = null;
 
 	public void setStateListAnimator(StateListAnimator stateListAnimator) {
+		atl_state_list_animator = stateListAnimator;
 		if (stateListAnimator != null && stateListAnimator.enabledAnimator != null) {
 			stateListAnimator.enabledAnimator.setTarget(this);
 			stateListAnimator.enabledAnimator.start();
@@ -2465,19 +3039,52 @@ public class View implements Drawable.Callback {
 
 	public boolean canResolveLayoutDirection() { return true; }
 
-	public boolean isPaddingRelative() { return false; }
+	public boolean isPaddingRelative() {
+		return atl_padding_relative;
+	}
 
-	public void setForeground(Drawable foreground) {}
+	/* Foreground drawable (queue item 181): AOSP stores it (drawn over the
+	 * content, gravity from setForegroundGravity below); the setter dropped
+	 * it and getForeground answered null even when a foreground had been
+	 * set. ATL's gsk draw path composites no foreground yet - a rendering
+	 * gap - but the state (and the gravity that was already stored) now
+	 * round-trips, and callers that gate on "is there a foreground" are
+	 * correct. */
+	private Drawable atl_foreground = null;
+
+	public void setForeground(Drawable foreground) {
+		atl_foreground = foreground;
+		invalidate();
+	}
 
 	public int getForegroundGravity() { return mForegroundGravity; }
 
 	public void setForegroundGravity(int gravity) { mForegroundGravity = gravity; }
 
-	public boolean canScrollVertically(int value) { return false; }
+	public boolean canScrollVertically(int direction) {
+		/* AOSP View.canScrollVertically maths over the scrollbar
+		 * helpers; widgets that scroll really (AbsListView, GridView,
+		 * app-side RecyclerView/ScrollView) override the compute*
+		 * methods and get the answer through them. */
+		final int offset = computeVerticalScrollOffset();
+		final int range = computeVerticalScrollRange();
+		final int extent = computeVerticalScrollExtent();
+		if (range <= 0)
+			return false;
+		if (direction < 0)
+			return offset > 0;
+		return range > extent + offset;
+	}
 
 	public boolean isInTouchMode() { return false; }
 
-	public void stopNestedScroll() {}
+	public void stopNestedScroll() {
+		/* AOSP clears this view's active nested-scroll axes up its parent
+		 * chain. ATL has no nested scroll machinery at all (no
+		 * startNestedScroll, and ViewGroup's onNestedScroll/onNestedScroll-
+		 * Accepted callbacks throw - a separate gap), so there is no
+		 * state here to clear. Explicit no-op: queue item 138 finding. */
+	}
 
 	public long getDrawingTime() {
 		return System.currentTimeMillis();
@@ -2517,15 +3124,39 @@ public class View implements Drawable.Callback {
 			native_keep_screen_on(widget, false);
 	}
 
-	public void setLayerType(int layerType, Paint paint) {}
+	/* Layer state (queue item 117): AOSP renders the view into an
+	 * offscreen buffer for SOFTWARE/HARDWARE; the gsk draw path has no
+	 * backing store yet, but the constants and the set/get pair are real
+	 * API state apps branch on (invalidation and animation code checks
+	 * getLayerType()). */
+	public static final int LAYER_TYPE_NONE = 0;
+	public static final int LAYER_TYPE_SOFTWARE = 1;
+	public static final int LAYER_TYPE_HARDWARE = 2;
+
+	private int atl_layer_type = LAYER_TYPE_NONE;
+	private Paint atl_layer_paint = null;
+
+	public void setLayerType(int layerType, Paint paint) {
+		atl_layer_type = layerType;
+		atl_layer_paint = paint;
+	}
 
 	public float getZ() {
-		return elevation;
+		/* AOSP: elevation + translationZ (queue item 182). ViewGroup's
+		 * child sort reads this. */
+		return elevation + atl_translation_z;
 	}
 
 	protected void onSizeChanged(int w, int h, int oldw, int oldh) {}
 
-	public void setBackgroundTintList(ColorStateList tint) {}
+	/* Background tint state (queue item 139): stored and read back; the
+	 * gsk draw path does not apply the tint yet (same rendering
+	 * follow-up as the other paint-level View properties). */
+	private ColorStateList background_tint_list = null;
+
+	public void setBackgroundTintList(ColorStateList tint) {
+		background_tint_list = tint;
+	}
 
 	protected int computeHorizontalScrollRange() {
 		return getWidth();
@@ -2543,9 +3174,20 @@ public class View implements Drawable.Callback {
 		return getHeight();
 	}
 
-	public void setAccessibilityLiveRegion(int mode) {}
+	/* Live-region state (queue item 190): AOSP keeps the mode in the view's
+	 * flags and getAccessibilityLiveRegion() reads it back; the setter was
+	 * empty and the getter constant 0, and the fork lacked the constants.
+	 * ATL has no accessibility-node pipeline to consume it (a separate gap),
+	 * but the value round-trips now. */
+	public static final int ACCESSIBILITY_LIVE_REGION_NONE = 0x00000000;
+	public static final int ACCESSIBILITY_LIVE_REGION_POLITE = 0x00000001;
+	public static final int ACCESSIBILITY_LIVE_REGION_ASSERTIVE = 0x00000002;
 
-	public void invalidateOutline() {}
+	private int atl_accessibility_live_region = ACCESSIBILITY_LIVE_REGION_NONE;
+
+	public void setAccessibilityLiveRegion(int mode) {
+		atl_accessibility_live_region = mode;
+	}
 
 	public int getMeasuredWidthAndState() {
 		return measuredWidth;
@@ -2580,7 +3222,17 @@ public class View implements Drawable.Callback {
 		return onTouchEvent(event);
 	}
 
-	public boolean canScrollHorizontally(int direction) { return false; }
+	public boolean canScrollHorizontally(int direction) {
+		/* Same AOSP maths horizontally. */
+		final int offset = computeHorizontalScrollOffset();
+		final int range = computeHorizontalScrollRange();
+		final int extent = computeHorizontalScrollExtent();
+		if (range <= 0)
+			return false;
+		if (direction < 0)
+			return offset > 0;
+		return range > extent + offset;
+	}
 
 	protected native boolean native_getGlobalVisibleRect(long widget, Rect visibleRect);
 
@@ -2590,9 +3242,24 @@ public class View implements Drawable.Callback {
 
 	public boolean onCheckIsTextEditor() { return false; }
 
-	public boolean hasOnClickListeners() { return false; }
+	/* Click listener state (queue item 177): AOSP answers whether an
+	 * OnClickListener is registered; the fork said false even though
+	 * setOnClickListener stores one, so apps' "do I own this click?"
+	 * branches (and androidx click-handling helpers) took the wrong
+	 * path. */
+	public boolean hasOnClickListeners() {
+		return on_click_listener != null;
+	}
+
+	/* Text alignment (queue item 211): the setter mapped the value onto
+	 * GTK CSS classes but dropped the value itself, so the getter had
+	 * nothing to answer with. AOSP keeps it (PFLAG2_TEXT_ALIGNMENT_*) and
+	 * getTextAlignment() returns the resolved value, defaulting to
+	 * TEXT_ALIGNMENT_GRAVITY for a view that never had it set. */
+	private int atl_text_alignment = TEXT_ALIGNMENT_GRAVITY;
 
 	public void setTextAlignment(int textAlignment) {
+		atl_text_alignment = textAlignment;
 		String[] classesToRemove = {"ATL-text-align-left", "ATL-text-align-center", "ATL-text-align-right"};
 		native_removeClasses(widget, classesToRemove);
 
@@ -2611,79 +3278,358 @@ public class View implements Drawable.Callback {
 		}
 	}
 
-	public void setHapticFeedbackEnabled(boolean hapticFeedbackEnabled) {}
+	/* Haptic feedback (queue item 268): AOSP keeps the flag (default on,
+	 * from the view root's setting) and performHapticFeedback returns
+	 * false without it. The fork vibrates for real (queue item 136's
+	 * work), so honouring the flag is observable: an app that turns
+	 * haptics off now really stays quiet. */
+	private boolean atl_haptic_feedback_enabled = true;
 
-	public StateListAnimator getStateListAnimator() { return null; }
+	public void setHapticFeedbackEnabled(boolean hapticFeedbackEnabled) {
+		atl_haptic_feedback_enabled = hapticFeedbackEnabled;
+	}
 
-	public void requestFitSystemWindows() {}
+	public boolean isHapticFeedbackEnabled() {
+		return atl_haptic_feedback_enabled;
+	}
+
+	public StateListAnimator getStateListAnimator() {
+		/* AOSP keeps the animator set here (or loaded from
+		 * android:stateListAnimator at inflation, which goes through
+		 * setStateListAnimator below) and reads it back; the fork
+		 * applied the animator but dropped the reference, so
+		 * getStateListAnimator() was null even right after inflation
+		 * (queue item 236). */
+		return atl_state_list_animator;
+	}
+
+	public void requestFitSystemWindows() {
+		/* AOSP (queue item 278) walks this up the parent chain
+		 * (ViewGroup.requestFitSystemWindows) to the view root, whose
+		 * ViewRootImpl then schedules an insets re-dispatch — which is
+		 * exactly what AOSP's requestApplyInsets does with it
+		 * (requestApplyInsets calls requestFitSystemWindows). The fork
+		 * has no ViewRootImpl or fit-system-windows flag plumbing, but
+		 * its requestApplyInsets really re-runs the insets chain
+		 * (queue item 128), so route to that: the observable effect is
+		 * kept, the internal propagation detail is what ATL lacks. */
+		requestApplyInsets();
+	}
 
 	public native void getWindowVisibleDisplayFrame(Rect rect);
 
-	public void setRotation(float rotation) {}
-	public void setRotationX(float deg) {}
-	public void setRotationY(float deg) {}
+	/* Same render-node transform family as scaleX/pivotX above (queue
+	 * items 121-123): ROTATION Property (see the Property objects)
+	 * animates through these, and the getters were constants. State is
+	 * stored AOSP-style; the gsk draw path still ignores it on screen
+	 * (same rendering follow-up as scale/pivot). */
+	private float rotation = 0.f;
+	private float rotationX = 0.f;
+	private float rotationY = 0.f;
 
-	public float getRotationX() { return 0.f; }
-	public float getRotationY() { return 0.f; }
+	public void setRotation(float rotation) {
+		this.rotation = rotation;
+	}
+	public void setRotationX(float deg) {
+		rotationX = deg;
+	}
+	public void setRotationY(float deg) {
+		rotationY = deg;
+	}
 
-	public void setScaleX(float scaleX) {}
-	public void setScaleY(float scaleY) {}
+	public float getRotationX() {
+		return rotationX;
+	}
+	public float getRotationY() {
+		return rotationY;
+	}
 
-	public float getScaleX() { return 1.f; }
-	public float getScaleY() { return 1.f; }
+	/* AOSP render-node transform properties (queue items 109-112). The
+	 * setters used to be empty and the getters constants, so View.SCALE_X
+	 * /SCALE_Y animators (the Property objects above feed exactly these
+	 * accessors) animated against a value that never changed and apps
+	 * reading the transform back saw 1/0. State is now stored AOSP-style,
+	 * including the unset-pivot default of width/2, height/2 (AOSP keeps
+	 * a "pivot set" flag for exactly this). Honest limitation: the gsk
+	 * draw path does not yet apply these transforms on screen (only
+	 * translationX/Y reach the JNI allocation, android_view_View.c) -
+	 * that is a separate rendering follow-up; the API state itself is
+	 * what these queue items flagged. */
+	private float scaleX = 1.f;
+	private float scaleY = 1.f;
+	private float pivotX = 0.f;
+	private float pivotY = 0.f;
+	private boolean pivotXSet = false;
+	private boolean pivotYSet = false;
 
-	public void setPivotX(float pivot_x) {}
-	public void setPivotY(float pivot_y) {}
+	public void setScaleX(float scaleX) {
+		this.scaleX = scaleX;
+	}
 
-	public float getPivotX() { return 0.f; }
-	public float getPivotY() { return 0.f; }
+	public void setScaleY(float scaleY) {
+		this.scaleY = scaleY;
+	}
 
-	public float getTranslationZ() { return 0.f; }
+	public float getScaleX() {
+		return scaleX;
+	}
 
-	public void setTranslationZ(float translationZ) {}
+	public float getScaleY() {
+		return scaleY;
+	}
 
+	public void setPivotX(float pivot_x) {
+		pivotX = pivot_x;
+		pivotXSet = true;
+	}
+
+	public void setPivotY(float pivot_y) {
+		pivotY = pivot_y;
+		pivotYSet = true;
+	}
+
+	public float getPivotX() {
+		return pivotXSet ? pivotX : getWidth() / 2f;
+	}
+
+	public float getPivotY() {
+		return pivotYSet ? pivotY : getHeight() / 2f;
+	}
+
+	/* Translation Z (queue item 182): AOSP keeps it as real state and
+	 * getZ() is elevation + translationZ. That matters in ATL, not just in
+	 * HWUI: ViewGroup.addView sorts children by getZ() before handing the
+	 * order to GTK, so with translationZ dropped the sort saw elevation
+	 * only (setZ was empty too, so setting z directly did nothing). */
+	private float atl_translation_z = 0f;
+
+	public float getTranslationZ() {
+		return atl_translation_z;
+	}
+
+	public void setTranslationZ(float translationZ) {
+		atl_translation_z = translationZ;
+		invalidate();
+	}
+
+	/* AOSP returns the visibility flags currently applied to the
+	 * window; queue item 127 flagged the constant 0. ATL's window model
+	 * has no system bars, and setSystemUiVisibility on this view's
+	 * chain is the only thing that ever changes window-level UI state
+	 * (it drives fullscreen), so the view's own tracked flags are the
+	 * closest honest answer and 0 for untouched views either way. */
 	public int getWindowSystemUiVisibility() {
-		return 0;
+		return system_ui_visibility;
 	}
 
-	public void setScrollIndicators(int indicators, int mask) {}
+	/* Scroll indicator state (queue item 192). AOSP keeps the indicator
+	 * bits (its own flag encoding, public values TOP=1, BOTTOM=2, LEFT=4,
+	 * RIGHT=8, START=16, END=32); the setter dropped them and the fork had
+	 * neither the getter nor the constants. ATL draws no scroll indicators
+	 * of its own (GTK scrollbars are the visible affordance), but scroll
+	 * containers set and read these bits, so they now round-trip. */
+	public static final int SCROLL_INDICATOR_TOP = 1 << 0;
+	public static final int SCROLL_INDICATOR_BOTTOM = 1 << 1;
+	public static final int SCROLL_INDICATOR_LEFT = 1 << 2;
+	public static final int SCROLL_INDICATOR_RIGHT = 1 << 3;
+	public static final int SCROLL_INDICATOR_START = 1 << 4;
+	public static final int SCROLL_INDICATOR_END = 1 << 5;
 
-	public void setLayoutDirection(int layoutDirection) {}
+	private static final int SCROLL_INDICATORS_ALL =
+			SCROLL_INDICATOR_TOP | SCROLL_INDICATOR_BOTTOM | SCROLL_INDICATOR_LEFT
+			| SCROLL_INDICATOR_RIGHT | SCROLL_INDICATOR_START | SCROLL_INDICATOR_END;
 
-	public ColorStateList getBackgroundTintList() { return null; }
+	private int atl_scroll_indicators = 0;
 
-	public PorterDuff.Mode getBackgroundTintMode() { return null; }
+	public int getScrollIndicators() {
+		return atl_scroll_indicators;
+	}
 
-	public String getTransitionName() { return null; }
+	public void setScrollIndicators(int indicators) {
+		setScrollIndicators(indicators, SCROLL_INDICATORS_ALL);
+	}
 
-	public WindowId getWindowId() { return null; }
+	public void setScrollIndicators(int indicators, int mask) {
+		atl_scroll_indicators = (indicators & mask) | (atl_scroll_indicators & ~mask);
+	}
 
+	public void setLayoutDirection(int layoutDirection) {
+		/* Stored for apps that read their own setting back; ATL's layout
+		 * engine is LTR-only (getLayoutDirection keeps answering LTR so
+		 * gravity resolution and GTK layout stay consistent). RTL layout
+		 * mirroring is a separate, larger gap, not hidden by this setter. */
+		this.layoutDirection = layoutDirection;
+	}
+
+	public ColorStateList getBackgroundTintList() {
+		return background_tint_list;
+	}
+
+	public PorterDuff.Mode getBackgroundTintMode() {
+		return background_tint_mode;
+	}
+
+	private String atl_transition_name = null;
+
+	private static final WindowId atl_window_id = new WindowId();
+
+	public WindowId getWindowId() {
+		/* AOSP returns the id of the window the view is attached to, null
+		 * while detached (apps compare it to test attachment and to group
+		 * views by window). ATL has one window per process, like the one
+		 * windowToken (see getWindowToken), so the id is process-wide; it
+		 * is only handed out once this view or an ancestor has been
+		 * laid out by the window — the same attach test as the token.
+		 * (queue item 210) */
+		View v = this;
+		while (v != null) {
+			if (v.windowTokenAttached)
+				return atl_window_id;
+			v = v.parent instanceof View ? (View) v.parent : null;
+		}
+		return null;
+	}
+
+	/* isInLayout (queue item 185): the FIXME is resolved by using the flag
+	 * the fork already maintains — layoutInternal() sets in_layout for the
+	 * duration of the GTK-driven layout pass (the same window-driven pass
+	 * AOSP's isInLayout() describes) and clears it at the end. Apps use
+	 * this to avoid re-entrant requestLayout() from a layout pass; the
+	 * constant false hid that state. */
 	public boolean isInLayout() {
-		return false; // FIXME
+		return in_layout;
 	}
 
-	public void setTextDirection(int textDirection) {}
+	/* Text direction state (queue item 140): AOSP stores it and derives
+	 * the layout direction from it (resolveLayoutDirection). ATL's
+	 * getters already answer LTR unconditionally, which equals what
+	 * TEXT_DIRECTION_INHERIT/LOCALE resolve to in ATL's fixed-LTR
+	 * world; the setter now keeps the flag so get/set round-trip.
+	 * Acting on RTL text remains a separate gap. */
+	private int atl_text_direction = TEXT_DIRECTION_INHERIT;
 
-	public Drawable getForeground() { return null; }
+	public void setTextDirection(int textDirection) {
+		atl_text_direction = textDirection;
+	}
 
-	public void setScrollbarFadingEnabled(boolean fadeEnabled) {}
+	public Drawable getForeground() {
+		return atl_foreground;
+	}
 
-	public void setScrollBarStyle(int style) {}
+	/* Scrollbar fading (queue item 296): AOSP keeps fadeScrollBars in its
+	 * ScrollabilityCache (created by initScrollCache); the getter answers
+	 * false until that cache exists, and the cache itself defaults to
+	 * fading. Stored plainly here — the **scrollbar drawing gap** (noted
+	 * at setScrollBarStyle) stays recorded: nothing in ATL paints a
+	 * scrollbar for the fading state to apply to. AOSP also has
+	 * setScrollbarFadingEnabled's siblings (fade delay etc.) reading the
+	 * same cache. */
+	private boolean atl_scrollbar_fading_enabled = false;
 
-	public void setVerticalScrollbarPosition(int position) {}
+	public void setScrollbarFadingEnabled(boolean fadeEnabled) {
+		atl_scrollbar_fading_enabled = fadeEnabled;
+	}
 
-	public void setNestedScrollingEnabled(boolean enabled) {}
+	public boolean isScrollbarFadingEnabled() {
+		return atl_scrollbar_fading_enabled;
+	}
 
-	public void setTouchDelegate(TouchDelegate touchDelegate) {}
+	/* Scrollbar position (queue item 297): AOSP's constants — copied
+	 * verbatim, apps compile against these values — and its
+	 * mVerticalScrollbarPosition, default DEFAULT. AOSP's setter also
+	 * recomputes opaque flags and padding, which only matter to its
+	 * scrollbar drawing and padding resolution; the **scrollbar drawing
+	 * gap** stays recorded. */
+	public static final int SCROLLBAR_POSITION_DEFAULT = 0;
 
-	public void setOnDragListener(OnDragListener onDragListener) {}
+	public static final int SCROLLBAR_POSITION_LEFT = 1;
 
-	public void setTransitionName(String transitionName) {}
+	public static final int SCROLLBAR_POSITION_RIGHT = 2;
 
-	public Animation getAnimation() { return null; }
+	private int atl_vertical_scrollbar_position = SCROLLBAR_POSITION_DEFAULT;
+
+	/* Scrollbar style (queue item 283): AOSP keeps it in mViewFlags
+	 * (SCROLLBARS_STYLE_MASK — the fork already declares these
+	 * constants) and its scrollbar drawing, opacity computation and
+	 * padding resolution read it back. The setter dropped the value.
+	 * Stored with AOSP's default (SCROLLBARS_INSIDE_INSET); the
+	 * **scrollbar drawing gap** (same as the fading-edge one above)
+	 * stays recorded — nothing here paints a scrollbar to apply the
+	 * style to. AOSP's own getScrollBarStyle is @hide, so no public
+	 * caller reads it. */
+	private int atl_scrollbar_style = SCROLLBARS_INSIDE_INSET;
+
+	public void setScrollBarStyle(int style) {
+		atl_scrollbar_style = style & SCROLLBARS_STYLE_MASK;
+	}
+
+	public void setVerticalScrollbarPosition(int position) {
+		atl_vertical_scrollbar_position = position;
+	}
+
+	public int getVerticalScrollbarPosition() {
+		return atl_vertical_scrollbar_position;
+	}
+
+	public void setNestedScrollingEnabled(boolean enabled) {
+		nested_scrolling_enabled = enabled;
+	}
+
+	/* Touch delegation (queue item 245): AOSP keeps the delegate here
+	 * and getTouchDelegate() reads it back; its touch hit-testing then
+	 * asks the delegate whether the touch belongs to it
+	 * (touchDelegateExists). ATL receives touches as GTK gestures and
+	 * dispatches them to the widget GTK picked, so there is no
+	 * Android-side hit-test to consult the delegate in — **gap: touch
+	 * delegation in ATL's input path**. Storage + round-trip is what the
+	 * pair guarantees and what apps (and androidx) read back. */
+	private TouchDelegate atl_touch_delegate = null;
+
+	public void setTouchDelegate(TouchDelegate touchDelegate) {
+		atl_touch_delegate = touchDelegate;
+	}
+
+	/* Drag and drop (queue item 221): the listener is stored now, but
+	 * nothing can call it: the fork's OnDragListener is an empty marker
+	 * interface (no onDrag signature) and there is no DragEvent class and
+	 * no dispatchDragEvent path — ATL receives no GTK DnD feed either.
+	 * **Gap: drag & drop subsystem** (DragEvent, ClipDescription, the
+	 * dispatch chain and a GTK DnD source). Storing alone is what AOSP's
+	 * setter guarantees; the callback contract needs the subsystem. */
+	private OnDragListener on_drag_listener = null;
+
+	public void setOnDragListener(OnDragListener onDragListener) {
+		on_drag_listener = onDragListener;
+	}
+
+	public void setTransitionName(String transitionName) {
+		/* Transition name (queue item 203): AOSP keeps it (setTransitionName
+		 * is final there, getTransitionName() reads it back for the
+		 * activity-transition scene grab, which walks the hierarchy
+		 * looking for non-null names). ATL has no activity transition
+		 * machinery, but apps and androidx set and query it. */
+		atl_transition_name = transitionName;
+	}
+
+	public String getTransitionName() {
+		return atl_transition_name;
+	}
+
+	private ViewOverlay atl_overlay = null;
 
 	public ViewOverlay getOverlay() {
-		return new ViewOverlay();
+		/* AOSP keeps one overlay per view (lazily) and getOverlay()
+		 * returns that same object, so a caller can add drawables now and
+		 * query or clear them later. The fork built a new empty overlay
+		 * on every call, so `getOverlay().add(d)` was unobservable and a
+		 * later getOverlay().clear() cleared nothing (queue item 204).
+		 * The overlay's own drawables are not composited by ATL's gsk
+		 * path yet - rendering gap - but the object identity that
+		 * callers (and androidx) rely on is now right, matching
+		 * ViewGroup.getOverlay() below. */
+		if (atl_overlay == null)
+			atl_overlay = new ViewOverlay();
+		return atl_overlay;
 	}
 
 	public void cancelLongPress() {
@@ -2691,7 +3637,14 @@ public class View implements Drawable.Callback {
 		pendingLongClick = null;
 	}
 
-	public int getTextAlignment() { return 0; }
+	public int getTextAlignment() {
+		/* AOSP keeps the resolved alignment (setTextAlignment below already
+		 * maps the value onto GTK CSS classes but dropped the value
+		 * itself), so setTextAlignment(TEXT_ALIGNMENT_CENTER) followed by
+		 * getTextAlignment() answered INHERIT. AOSP's default is
+		 * TEXT_ALIGNMENT_GRAVITY (the value a bare View resolves to). */
+		return atl_text_alignment;
+	}
 
 	public View findViewWithTag(Object tag) {
 		if (Objects.equals(tag, this.tag))
@@ -2700,15 +3653,72 @@ public class View implements Drawable.Callback {
 			return null;
 	}
 
-	public void setTooltipText(CharSequence tooltip) {}
+	/* Tooltip state (queue item 171): AOSP stores the text (and shows
+	 * it on hover/long-click); the fork dropped it and had no getter at
+	 * all. ATL shows no tooltip UI yet (a rendering gap), but the value
+	 * round-trips now. */
+	private CharSequence atl_tooltip_text = null;
 
-	public int getImportantForAutofill() { return 0; }
+	public void setTooltipText(CharSequence tooltip) {
+		atl_tooltip_text = tooltip;
+	}
 
-	public void setImportantForAutofill(int flag) {}
+	public CharSequence getTooltipText() {
+		return atl_tooltip_text;
+	}
 
-	public void setDefaultFocusHighlightEnabled(boolean enabled) {}
+	/* Autofill hints (queue item 113): AOSP stores the flag and hands it
+	 * back through getImportantForAutofill; the autofill service itself
+	 * does not exist in ATL, but the state is real API state. */
+	public static final int IMPORTANT_FOR_AUTOFILL_AUTO = 0x00;
+	public static final int IMPORTANT_FOR_AUTOFILL_YES = 0x01;
+	public static final int IMPORTANT_FOR_AUTOFILL_NO = 0x02;
+	public static final int IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS = 0x04;
 
-	public void setHorizontalFadingEdgeEnabled(boolean horizontalFadingEdgeEnabled) {}
+	private int importantForAutofill = IMPORTANT_FOR_AUTOFILL_AUTO;
+
+	public void setImportantForAutofill(int flag) {
+		importantForAutofill = flag;
+	}
+
+	public int getImportantForAutofill() {
+		return importantForAutofill;
+	}
+
+	/* Focus highlight (queue item 183): AOSP keeps the flag (default true,
+	 * the state getDefaultFocusHighlightEnabled() reports — which the fork
+	 * did not even declare); the setter dropped it. ATL draws no focus
+	 * highlight of its own (GTK theme draws the focus ring), but apps and
+	 * androidx read this back, so it round-trips. */
+	private boolean atl_default_focus_highlight = true;
+
+	public void setDefaultFocusHighlightEnabled(boolean enabled) {
+		atl_default_focus_highlight = enabled;
+	}
+
+	public final boolean getDefaultFocusHighlightEnabled() {
+		return atl_default_focus_highlight;
+	}
+
+	/* Fading edges (queue item 275): AOSP keeps these as mViewFlags bits
+	 * (FADING_EDGE_HORIZONTAL/VERTICAL, the constants the fork already
+	 * declares) toggled by the pair of setters; the fork dropped the
+	 * value and never declared the getters. Stored now. **gap: edge
+	 * effect / scrollbar drawing in ATL** — AOSP fades a scrolled view's
+	 * edges in its own draw path; ATL renders through GTK and paints no
+	 * fading edges or scrollbars (same gap as setVerticalScrollbarPosition),
+	 * so the flag is state nothing paints. AOSP's getter is the is…Enabled
+	 * pair. */
+	private int atl_fading_edge_flags = FADING_EDGE_NONE;
+
+	public void setHorizontalFadingEdgeEnabled(boolean horizontalFadingEdgeEnabled) {
+		if (isHorizontalFadingEdgeEnabled() != horizontalFadingEdgeEnabled)
+			atl_fading_edge_flags ^= FADING_EDGE_HORIZONTAL;
+	}
+
+	public boolean isHorizontalFadingEdgeEnabled() {
+		return (atl_fading_edge_flags & FADING_EDGE_HORIZONTAL) != 0;
+	}
 
 	public Handler getHandler() {
 		if (handler == null)
@@ -2716,13 +3726,38 @@ public class View implements Drawable.Callback {
 		return handler;
 	}
 
+	/* AOSP answers mAttachInfo.mHardwareAccelerated, i.e. "HWUI is
+	 * drawing this view" (queue item 175). ATL draws through GTK4 render
+	 * nodes, not HWUI, and the APIs apps gate on this flag for - layer
+	 * types, hardware overlays, some render-node paths - do not exist in
+	 * the fork, so false is the honest answer, not a placeholder. */
 	public boolean isHardwareAccelerated() {
 		return false;
 	}
 
-	public void setClipBounds(Rect clipBounds) {}
+	/* Clip state (queue items 124, 129): AOSP clips drawing to these.
+	 * The gsk draw path does not consume them yet (same rendering
+	 * follow-up as the transform state), but apps read these back
+	 * (getClipBounds) and branch on them, so the state is real API
+	 * state now. AOSP defaults: clipToOutline false, clipBounds null. */
+	private Rect atl_clip_bounds = null;
+	private boolean atl_clip_to_outline = false;
 
-	public boolean getClipToOutline() { return false; }
+	public void setClipBounds(Rect clipBounds) {
+		atl_clip_bounds = clipBounds;
+	}
+
+	public Rect getClipBounds() {
+		return atl_clip_bounds;
+	}
+
+	public void setClipToOutline(boolean clipToOutline) {
+		atl_clip_to_outline = clipToOutline;
+	}
+
+	public boolean getClipToOutline() {
+		return atl_clip_to_outline;
+	}
 
 	public void setLeft(int left) {
 		layout(left, top, right, bottom);
@@ -2740,34 +3775,112 @@ public class View implements Drawable.Callback {
 		layout(left, top, right, bottom);
 	}
 
+	/* Camera distance (queue item 222): AOSP pushes it into the view's
+	 * RenderNode (normalised by display density) and the getter reads it
+	 * back scaled by density; it only ever matters when the node is
+	 * drawn with rotationX/rotationY. ATL has no RenderNode and consumes
+	 * none of the 3-D view properties (rotationX/rotationY are stored but
+	 * nothing composites them — rendering gap), so there is nowhere to
+	 * keep or apply this. Returning 0 matches a view whose perspective is
+	 * never used; recorded rather than inventing a scale that draws
+	 * nothing. */
 	public void setCameraDistance(float distance) {}
 
+	/* Scroll-into-view request (queue items 167, 168): AOSP walks the
+	 * parent chain calling requestChildRectangleOnScreen; ATL's
+	 * ViewParent/ViewGroup has no such hook (no scroll-into-view
+	 * machinery at all), so nothing can scroll and "false = no parent
+	 * scrolled" is the faithful answer. Explicit no-op: recorded with
+	 * the scroll machinery gap. */
 	public boolean requestRectangleOnScreen(Rect rectangle, boolean immediate) { return false; }
 
 	public boolean requestRectangleOnScreen(Rect rectangle) { return false; }
 
 	@Export
+	/* AOSP's confirm-key (ENTER/DPAD_CENTER) handling presses the view
+	 * and, with the key-up half in dispatchKeyEvent, performs the click
+	 * (queue item 178). ATL cannot do that honestly today: the
+	 * dispatchKeyEvent above only handles ACTION_DOWN and drops the up
+	 * event, and the fork has no checkForLongClick/press-target
+	 * machinery, so pressing without releasing would leave views stuck
+	 * pressed and still never click. Keyboard activation of views is
+	 * therefore recorded as its own input gap (key events reach ATL's
+	 * focused widget via api-impl-jni/widgets/WrapperWidget.c); the
+	 * fork's false = "not handled" is what an unclickable AOSP view
+	 * returns. */
 	public boolean onKeyDown(int keyCode, KeyEvent event) {
 		return false;
 	}
 
 	@Export
 	public boolean dispatchKeyEvent(KeyEvent event) {
+		/* AOSP's dispatchKeyEventNoClient gives the registered
+		 * OnKeyListener the event before the view handles it, and stops
+		 * if the listener consumes it (queue item 191). The rest stays as
+		 * the fork has it: only the DOWN half is handled here, the UP half
+		 * is the keyboard-activation gap recorded at onKeyDown. */
+		if (on_key_listener != null
+				&& on_key_listener.onKey(this, event.getKeyCode(), event))
+			return true;
 		if (event.getAction() == KeyEvent.ACTION_DOWN)
 			return onKeyDown(event.getKeyCode(), event);
 		else
 			return false;
 	}
 
-	public WindowInsets getRootWindowInsets() { return new WindowInsets(); }
+	/* AOSP returns the root window's insets for attached views and null
+	 * for detached ones; queue item 118 flagged the unconditional empty
+	 * object. ATL has no system bars, so an attached view's root insets
+	 * are genuinely empty - the null case is what callers gate on. */
+	public WindowInsets getRootWindowInsets() {
+		return windowTokenAttached ? new WindowInsets() : null;
+	}
 
-	public PointerIcon getPointerIcon() { return null; }
+	/* Pointer icon state (queue item 125): AOSP default is null and
+	 * getPointerIcon() feeds the pointer-icon machinery; storing the
+	 * flag keeps set/get honest even though ATL has no cursor shape
+	 * plumbing yet. */
+	private PointerIcon atl_pointer_icon = null;
 
-	public void setPointerIcon(PointerIcon pointerIcon) {}
+	public PointerIcon getPointerIcon() {
+		return atl_pointer_icon;
+	}
 
-	public IBinder getApplicationWindowToken() { return null; }
+	public void setPointerIcon(PointerIcon pointerIcon) {
+		atl_pointer_icon = pointerIcon;
+	}
 
-	public int getVerticalFadingEdgeLength() { return 0; }
+	/* Same window token as getWindowToken (queue item 150): AOSP answers
+	 * attachInfo.mToken for both on phones (per-window == per-app in
+	 * ATL, one window per app). */
+	public IBinder getApplicationWindowToken() {
+		return getWindowToken();
+	}
+
+	/* Fading-edge length (queue item 157): AOSP setFadingEdgeLength()
+	 * sets the same length for both axes and the getters return it; the
+	 * setter stored nothing and the getter was constant 0. ATL composites
+	 * no fading edges yet (a rendering gap), but scroll containers set
+	 * the length and read it back, so the state round-trips now;
+	 * getHorizontalFadingEdgeLength was absent from the fork. */
+	private int fading_edge_length = 0;
+
+	public void setFadingEdgeLength(int length) {
+		fading_edge_length = length;
+	}
+
+	public int getVerticalFadingEdgeLength() {
+		return fading_edge_length;
+	}
+
+	public int getHorizontalFadingEdgeLength() {
+		return fading_edge_length;
+	}
+
+	/* Scrollbar width (queue item 299): AOSP returns its scroll cache's
+	 * scrollbar intrinsic width and 0 while no cache exists. ATL draws no
+	 * scrollbars (**scrollbar drawing gap**, noted at setScrollBarStyle)
+	 * and never builds that cache, so 0 is AOSP's own answer here. */
 	public int getVerticalScrollbarWidth() { return 0; }
 
 	public void saveAttributeDataForStyleable(Context ctxt, int[] styleable, AttributeSet attrs, TypedArray t, int defStyleAttr, int defStyleRes) {}
@@ -2784,11 +3897,36 @@ public class View implements Drawable.Callback {
 
 	public void onWindowFocusChanged(boolean hasFocus) {}
 
-	public void setAnimation(Animation animation) {}
+	/* AOSP: accessibility services drive view actions through this. ATL
+	 * has no a11y node infrastructure (its AccessibilityDelegate has no
+	 * performAccessibilityAction hook), so only the actions a view can
+	 * genuinely perform are handled; everything else returns false, the
+	 * same answer AOSP gives when no receiver takes the action (queue
+	 * item 105). */
+	public boolean performAccessibilityAction(int action, Bundle arguments) {
+		switch (action) {
+		case AccessibilityNodeInfo.ACTION_FOCUS:
+			return requestFocus();
+		case AccessibilityNodeInfo.ACTION_CLEAR_FOCUS:
+			clearFocus();
+			return true;
+		default:
+			return false;
+		}
+	}
 
-	public boolean performAccessibilityAction(int action, Bundle arguments) { return false; }
+	/* Dirty state (queue item 257): AOSP answers whether the view has
+	 * been invalidated and not yet redrawn (PFLAG_DIRTY_MASK). ATL really
+	 * does run Android's draw path for Java views (draw() below is called
+	 * from GTK's draw, see WrapperWidget.c), so there is a moment to
+	 * clear it: propagateInvalidation is the fork's single invalidation
+	 * funnel (invalidate() calls it and native code calls it for GTK
+	 * widgets), and draw() is the redraw. */
+	private boolean atl_dirty = false;
 
-	public boolean isDirty() { return false; }
+	public boolean isDirty() {
+		return atl_dirty;
+	}
 
 	public float getX() {
 		return getLeft() + getTranslationX();
@@ -2803,55 +3941,182 @@ public class View implements Drawable.Callback {
 		return result;
 	}
 
+	/* See saveHierarchyState above: no saved-state pipeline in ATL feeds this
+	 * (queue item 184), so there is no state to restore. */
 	public void restoreHierarchyState(SparseArray<Parcelable> container) {}
 
 	public void scrollBy(int x, int y) {
 		scrollTo(scrollX + x, scrollY + y);
 	}
 
+	/* Accessibility pane title (queue item 188): AOSP stores it and
+	 * announces the pane to accessibility services through the view's
+	 * accessibility node. ATL exposes no accessibility node pipeline (the
+	 * whole android.view.accessibility surface is stubs — same finding as
+	 * queue item 141), so there is nothing to store for and nothing to
+	 * announce: faithful to the fork's a11y state, recorded here rather than
+	 * storing a value no code path can read back (AOSP's View has no public
+	 * getter either). */
 	public void setAccessibilityPaneTitle(CharSequence paneTitle) {}
 
-	public void setAccessibilityHeading(boolean heading) {}
+	/* Accessibility heading flag (queue item 196): AOSP stores it and
+	 * reports it through the view's accessibility node
+	 * (isAccessibilityHeading() is AOSP's public getter, absent from the
+	 * fork). The setter dropped it; ATL has no accessibility node
+	 * pipeline to consume it (gap recorded at setAccessibilityPaneTitle),
+	 * but the flag is real API state and androidx's ViewCompat layer reads
+	 * it back. */
+	private boolean atl_accessibility_heading = false;
+
+	public void setAccessibilityHeading(boolean isHeading) {
+		atl_accessibility_heading = isHeading;
+	}
+
+	public boolean isAccessibilityHeading() {
+		return atl_accessibility_heading;
+	}
 
 	public WindowInsets computeSystemWindowInsets(WindowInsets insets, Rect contentInsets) { return insets; }
 
 	public boolean isDuplicateParentStateEnabled() { return duplicateParentState; }
 
-	public void setBackgroundTintMode(PorterDuff.Mode tintMode) {}
+	/* Same tint family as setBackgroundTintList above (queue item 163):
+	 * mode stored and read back; the gsk draw path applies neither yet. */
+	private PorterDuff.Mode background_tint_mode = null;
 
-	public void setNextFocusLeftId(int id) {}
+	public void setBackgroundTintMode(PorterDuff.Mode tintMode) {
+		background_tint_mode = tintMode;
+	}
 
-	public void setNextFocusRightId(int id) {}
+	/* Next-focus ids (queue items 246, 247): AOSP stores them (default
+	 * NO_ID) and the public get… methods read them back; its own focus
+	 * search honours them. ATL's focus is GTK's (queue item 88's
+	 * finding) and the fork has no Android focus search at all, so these
+	 * ids steer nothing here — **gap: Android focus-search subsystem**.
+	 * They are still real API state (set from XML inflation and by
+	 * callers), and the fork had the setters dropping it while the AOSP
+	 * getters were not even declared. */
+	private int atl_next_focus_left_id = NO_ID;
+	private int atl_next_focus_right_id = NO_ID;
+	private int atl_next_focus_up_id = NO_ID;
+	private int atl_next_focus_down_id = NO_ID;
 
-	public void setNextFocusDownId(int id) {}
+	public void setNextFocusLeftId(int id) {
+		atl_next_focus_left_id = id;
+	}
 
-	public void setNextFocusUpId(int id) {}
+	public int getNextFocusLeftId() {
+		return atl_next_focus_left_id;
+	}
 
-	public void setHasTransientState(boolean hasTransientState) {}
+	public void setNextFocusRightId(int id) {
+		atl_next_focus_right_id = id;
+	}
+
+	public int getNextFocusRightId() {
+		return atl_next_focus_right_id;
+	}
+
+	public void setNextFocusDownId(int id) {
+		atl_next_focus_down_id = id;
+	}
+
+	public int getNextFocusDownId() {
+		return atl_next_focus_down_id;
+	}
+
+	public void setNextFocusUpId(int id) {
+		atl_next_focus_up_id = id;
+	}
+
+	public int getNextFocusUpId() {
+		return atl_next_focus_up_id;
+	}
+
+	public void setHasTransientState(boolean hasTransientState) {
+		/* AOSP reference-counts the flag and clamps it at 0 (an unpaired
+		 * false is a bug in the caller, which AOSP logs). ATL's ViewGroup
+		 * does not propagate the count to its parents
+		 * (requestParentHasTransientState) and there is no view-recycling
+		 * pool to gate on it - recorded with the recycling gap. */
+		atl_transient_state_count = hasTransientState
+				? atl_transient_state_count + 1 : atl_transient_state_count - 1;
+		if (atl_transient_state_count < 0)
+			atl_transient_state_count = 0;
+	}
 
 	protected void onConfigurationChanged(Configuration newConfig) {}
 
-	public boolean isDrawingCacheEnabled() { return false; }
+	/* Drawing cache (queue item 267): AOSP keeps the enabled flag (and
+	 * getDrawingCache() returns the cached Bitmap once built, null while
+	 * disabled). The flag round-trips now; the Bitmap itself cannot be
+	 * produced — **gap: drawing-cache/snapshot subsystem**: AOSP renders
+	 * the view into a Bitmap with its own software renderer, and ATL has
+	 * no such path (its drawing goes through GTK/GSK), so
+	 * getDrawingCache/buildDrawingCache have nothing to build. */
+	private boolean atl_drawing_cache_enabled = false;
 
-	public void setDrawingCacheEnabled(boolean enabled) {}
+	public boolean isDrawingCacheEnabled() {
+		return atl_drawing_cache_enabled;
+	}
+
+	public void setDrawingCacheEnabled(boolean enabled) {
+		atl_drawing_cache_enabled = enabled;
+	}
 
 	public void buildDrawingCache(boolean autoScale) {}
 
 	public Bitmap getDrawingCache() { return null; }
 
-	public void announceForAccessibility(CharSequence text) {}
+	public void announceForAccessibility(CharSequence text) {
+		/* AOSP pushes a text announcement through the accessibility
+		 * node pipeline to TalkBack (queue item 235). ATL has no
+		 * accessibility node pipeline at all (gap recorded at
+		 * setAccessibilityPaneTitle), so there is no node to announce
+		 * through; an honest no-op. */
+	}
 
 	public WindowInsetsController getWindowInsetsController() {
 		return native_get_window(widget).getInsetsController();
 	}
 
-	public final boolean isKeyboardNavigationCluster() { return false; }
+	/* Keyboard navigation cluster (queue item 216): AOSP stores the flag
+	 * (focus search jumps between clusters) and isKeyboardNavigationCluster
+	 * reads it back; the setter dropped it while the getter was already
+	 * declared — and hard-wired to false, so the pair never round-tripped.
+	 * ATL's focus is owned by GTK (queue item 88's finding), so the
+	 * cluster does not steer any search here, but the flag is real API
+	 * state that androidx round-trips. */
+	private boolean atl_keyboard_navigation_cluster = false;
 
-	public void setKeyboardNavigationCluster(boolean isCluster) {}
+	public void setKeyboardNavigationCluster(boolean isCluster) {
+		atl_keyboard_navigation_cluster = isCluster;
+	}
 
-	public AutofillId getAutofillId() { return new AutofillId(); }
+	public final boolean isKeyboardNavigationCluster() {
+		return atl_keyboard_navigation_cluster;
+	}
 
-	public AccessibilityDelegate getAccessibilityDelegate() { return null; }
+	/* Autofill ids (queue item 151): the old getter built a *fresh*
+	 * AutofillId on every call, so identity/equality comparisons apps
+	 * and frameworks do (setAutofillId/getAutofillId round-trips,
+	 * autofill-target lookups) always failed. AOSP lazily assigns a
+	 * unique id per view; ATL has no autofill service, but the id
+	 * object is still real API state. */
+	private static int next_autofill_id = 1;
+	private AutofillId autofill_id = null;
+
+	public AutofillId getAutofillId() {
+		if (autofill_id == null)
+			autofill_id = new AutofillId(next_autofill_id++);
+		return autofill_id;
+	}
+
+	public void setAutofillId(AutofillId autofillId) {
+		autofill_id = autofillId;
+	}
+
+	public AccessibilityDelegate getAccessibilityDelegate() { return accessibilityDelegate; }
 
 	public void setScrollX(int value) {
 		scrollTo(value, scrollY);
@@ -2861,7 +4126,28 @@ public class View implements Drawable.Callback {
 	}
 
 	@Export
-	protected boolean dispatchHoverEvent(MotionEvent event) { return false; }
+	/* AOSP chain (queue item 158): listener if set, else onHoverEvent.
+	 * ATL's GTK input does not feed hover MotionEvents into the view
+	 * tree yet (input gap), but apps' re-dispatch and listener paths
+	 * (tooltips, touchpads via injected events) get the real chain
+	 * now. */
+	protected boolean dispatchHoverEvent(MotionEvent event) {
+		if (on_hover_listener != null)
+			return on_hover_listener.onHover(this, event);
+		return onHoverEvent(event);
+	}
+
+	protected boolean onHoverEvent(MotionEvent event) {
+		/* AOSP's base implementation only uses the hover event for
+		 * accessibility hover enter/exit and returns false unless a
+		 * subclass (ViewGroup, AbsListView) consumes it; false is also
+		 * what it returns when the view is not hoverable. ATL has no
+		 * accessibility node pipeline for the hover part and GTK hover
+		 * MotionEvents are not fed to the view tree yet (gap recorded at
+		 * dispatchHoverEvent above), so false is the faithful base answer
+		 * (queue item 197: not a dropped-state case). */
+		return false;
+	}
 
 	public ActionMode startActionMode(ActionMode.Callback callback, int type) { return null; }
 
@@ -2869,7 +4155,14 @@ public class View implements Drawable.Callback {
 
 	public ActionMode startActionMode(ActionMode.Callback callback) { return null; }
 
-	public void getFocusedRect(Rect r) {}
+	public void getFocusedRect(Rect r) {
+		/* AOSP base View answers the view's own drawing rect (ViewGroup
+		 * overrides to find the focused child's rect; ATL's focus search
+		 * is GTK's so there is no focused child to report). Queue item
+		 * 164: the body was empty, so callers got a 0x0 rect at origin
+		 * even for a laid-out view. */
+		getDrawingRect(r);
+	}
 
 	/**
 	* An implementation of OnClickListener that attempts to lazily load a
@@ -2931,13 +4224,85 @@ public class View implements Drawable.Callback {
 			                                + "attribute defined on view " + mHostView.getClass() + idText);
 		}
 	}
-	public void setForceDarkAllowed(boolean forceDark) {}
-	public void setWindowInsetsAnimationCallback(WindowInsetsAnimation.Callback callback) {}
-	public void setViewTranslationCallback(ViewTranslationCallback callback) {}
-	public void clearViewTranslationCallback() {}
-	public void transformMatrixToGlobal(Matrix matrix) {}
+	/* Force-dark flag (queue item 225): AOSP stores it (and
+	 * getForceDarkAllowed reads it back) to let a view opt out of the
+	 * system's forced-dark inversion. ATL applies no force-dark pass at
+	 * all, so the flag gates nothing, but androidx (ViewCompat) sets and
+	 * reads it. */
+	private boolean atl_force_dark_allowed = true;
+
+	public void setForceDarkAllowed(boolean forceDark) {
+		atl_force_dark_allowed = forceDark;
+	}
+
+	public boolean getForceDarkAllowed() {
+		return atl_force_dark_allowed;
+	}
+	/* Insets animation callback state (queue item 144): stored and read
+	 * back; ATL has no window insets animations (no system bars to
+	 * animate), so nothing calls the callback — the API state round-
+	 * trips and apps' null checks behave like AOSP's. */
+	private android.view.WindowInsetsAnimation.Callback insets_animation_callback = null;
+
+	public void setWindowInsetsAnimationCallback(android.view.WindowInsetsAnimation.Callback callback) {
+		insets_animation_callback = callback;
+	}
+
+	public android.view.WindowInsetsAnimation.Callback getWindowInsetsAnimationCallback() {
+		return insets_animation_callback;
+	}
+	/* View translation callback (queue items 228, 229): AOSP keeps one
+	 * callback (hidden API 33) that gets told about text-translation
+	 * offsets. ATL has no translation service integration to fire it,
+	 * but the setters' contract is storage and clear, so store it; that
+	 * is all AOSP's setter guarantees in isolation. */
+	private ViewTranslationCallback atl_view_translation_callback = null;
+
+	public void setViewTranslationCallback(ViewTranslationCallback callback) {
+		atl_view_translation_callback = callback;
+	}
+
+	public void clearViewTranslationCallback() {
+		atl_view_translation_callback = null;
+	}
+	/* View-local <-> window-global matrix mapping (queue item 172). AOSP
+	 * walks the parent chain composing the scroll offsets and each view's
+	 * position, then its own transform matrix. The fork did nothing, so
+	 * callers (tooltip/popup placement, drag-and-drop shadow, exposed
+	 * surfaces) got an identity mapping. ATL's chain ends at
+	 * WindowManagerImpl.WindowViewParent, which already sits at the
+	 * window origin, so that leg needs no offset. Honest limitation:
+	 * ATL's getMatrix() is always identity (the transform state from
+	 * setScale/setRotation is not applied in the gsk draw path yet -
+	 * same rendering follow-up), so AOSP's matrix concat leg is a no-op
+	 * here by construction; positions and scrolls are real. */
+	public void transformMatrixToGlobal(Matrix matrix) {
+		ViewParent p = this.parent;
+		if (p instanceof View) {
+			View vp = (View) p;
+			vp.transformMatrixToGlobal(matrix);
+			matrix.preTranslate(-vp.scrollX, -vp.scrollY);
+		}
+		matrix.preTranslate(left, top);
+	}
+
+	public void transformMatrixToLocal(Matrix matrix) {
+		ViewParent p = this.parent;
+		if (p instanceof View) {
+			View vp = (View) p;
+			vp.transformMatrixToLocal(matrix);
+			matrix.postTranslate(vp.scrollX, vp.scrollY);
+		}
+		matrix.postTranslate(-left, -top);
+	}
 	public boolean isShowingLayoutBounds() {
-		return true;
+		/* AOSP's debug feature ("Show layout bounds", toggled via the
+		 * developer option / `wm debug-layouts` broadcast) reflects
+		 * whether the layout-bounds overlay is painted; default false
+		 * (queue item 237). The fork painted no such overlay, so the
+		 * old constant true told any checker the opposite of what was
+		 * on screen. */
+		return false;
 	}
 
 	public boolean callOnClick() {
@@ -2949,37 +4314,126 @@ public class View implements Drawable.Callback {
 		}
 	}
 
+	/* queue item 274: nothing was ever built — see the drawing-cache gap
+	 * recorded at setDrawingCacheEnabled — so there is nothing to
+	 * destroy. */
 	public void destroyDrawingCache() {}
 
-	public void setVerticalFadingEdgeEnabled(boolean verticalFadingEdgeEnabled) {}
+	public void setVerticalFadingEdgeEnabled(boolean verticalFadingEdgeEnabled) {
+		/* queue item 275: same pair/flag family as the horizontal one
+		 * above. */
+		if (isVerticalFadingEdgeEnabled() != verticalFadingEdgeEnabled)
+			atl_fading_edge_flags ^= FADING_EDGE_VERTICAL;
+	}
 
-	public void setFadingEdgeLength(int length) {}
+	public boolean isVerticalFadingEdgeEnabled() {
+		return (atl_fading_edge_flags & FADING_EDGE_VERTICAL) != 0;
+	}
 
-	public int getAccessibilityLiveRegion() { return 0; }
+	public int getAccessibilityLiveRegion() {
+		return atl_accessibility_live_region;
+	}
 
-	public void setLabelFor(int id) {}
+	/* Label-for id (queue item 207): AOSP stores it (android:labelFor) and
+	 * getLabelFor() reads it back for the accessibility label relation.
+	 * The setter dropped it and the getter was not declared; ATL has no
+	 * accessibility node pipeline to consume the relation (gap recorded at
+	 * setAccessibilityPaneTitle), but the id is real API state and
+	 * androidx's ViewCompat.getLabelFor() reads it. */
+	private int atl_label_for = NO_ID;
 
-	public ArrayList<View> getFocusables(int direction) { return new ArrayList<View>(); }
+	public void setLabelFor(int id) {
+		atl_label_for = id;
+	}
+
+	public int getLabelFor() {
+		return atl_label_for;
+	}
+
+	/* Focus candidates (queue item 160): AOSP's base View returns a
+	 * list holding just itself when it is focusable in touch mode /
+	 * visible / enabled; ViewGroup overrides it to collect descendants.
+	 * The old empty-list answer meant focus search through this chain
+	 * (setOnFocusChangeListener flows, directional D-pad moves) never
+	 * found any view. */
+	public ArrayList<View> getFocusables(int direction) {
+		ArrayList<View> focusables = new ArrayList<View>();
+		if (getVisibility() == VISIBLE && atl_focusable && isEnabled())
+			focusables.add(this);
+		return focusables;
+	}
 
 	public WindowInsets onApplyWindowInsets(WindowInsets insets) {
 		return insets;
 	}
 
-	public void setAccessibilityTraversalBefore(int id) {}
+	/* Accessibility traversal order (queue item 298): AOSP stores the
+	 * ids (default NO_ID) and its a11y node provider orders the
+	 * accessibility traversal by them; AOSP's setter also fires an
+	 * accessibility state-changed event. The ids are stored here, and
+	 * AOSP's sibling setter/getter pair is completed — but nothing in
+	 * ATL builds accessibility nodes, so the values are state with no
+	 * consumer. **Gap: accessibility node pipeline in ATL.** */
+	private int atl_accessibility_traversal_before_id = NO_ID;
 
-	public int getLayerType() { return 0; /* LAYER_TYPE_NONE */ }
+	private int atl_accessibility_traversal_after_id = NO_ID;
 
-	public boolean isAccessibilityFocused() { return false; }
+	public void setAccessibilityTraversalBefore(int id) {
+		atl_accessibility_traversal_before_id = id;
+	}
 
+	public int getAccessibilityTraversalBefore() {
+		return atl_accessibility_traversal_before_id;
+	}
+
+	public void setAccessibilityTraversalAfter(int id) {
+		atl_accessibility_traversal_after_id = id;
+	}
+
+	public int getAccessibilityTraversalAfter() {
+		return atl_accessibility_traversal_after_id;
+	}
+
+	public int getLayerType() {
+		return atl_layer_type;
+	}
+
+	public boolean isAccessibilityFocused() {
+		/* AOSP reads PFLAG2_ACCESSIBILITY_FOCUSED, set by the
+		 * accessibility-focus machinery that walks a node when a screen
+		 * reader moves focus (queue item 242). ATL has no accessibility
+		 * node pipeline at all (gap recorded at setAccessibilityPaneTitle
+		 * and announceForAccessibility), so nothing can ever set that
+		 * flag and false is the state, not dropped state. GTK's own
+		 * "accessible" focus is not Android's accessibility focus —
+		 * answering it here would report keyboard focus to a caller
+		 * asking about a screen reader. */
+		return false;
+	}
+
+	/* queue item 222: see setCameraDistance above (no RenderNode, no 3-D
+	 * compositing in ATL). */
 	public float getCameraDistance() { return 0; }
 
-	public OnFocusChangeListener getOnFocusChangeListener() { return null; }
+	public OnFocusChangeListener getOnFocusChangeListener() {
+		return on_focus_change_listener;
+	}
 
-	public int getTextDirection() { return 0; /* TEXT_DIRECTION_INHERIT */ }
+	public int getTextDirection() {
+		return atl_text_direction;
+	}
 
-	public TouchDelegate getTouchDelegate() { return null; }
+	public TouchDelegate getTouchDelegate() {
+		/* queue item 245: reads back what setTouchDelegate stored. */
+		return atl_touch_delegate;
+	}
 
-	public void setZ(float z) {}
+	public void setZ(float z) {
+		/* AOSP: z is the sum of elevation and translationZ, so setting it
+		 * moves translationZ (queue item 182's pair). The fork's setter was
+		 * empty, so setZ() had no effect while getZ() reported elevation. */
+		setTranslationZ(z - getElevation());
+	}
 
 	/* Copyright (C) 2006 The Android Open Source Project */
 	protected void drawableStateChanged() {

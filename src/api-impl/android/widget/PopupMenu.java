@@ -23,6 +23,7 @@ import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.drawable.Drawable;
 import android.view.Gravity;
+import android.view.LayoutInflater;
 import android.view.Menu;
 import android.view.MenuInflater;
 import android.view.MenuItem;
@@ -174,7 +175,6 @@ public class PopupMenu {
 	* @see #dismiss()
 	*/
 	public void show() {
-		System.out.println("PopupMenu.show() called");
 		native_show(popover, mAnchor.widget);
 	}
 
@@ -183,7 +183,6 @@ public class PopupMenu {
 	}
 
 	public void dismiss() {
-		System.out.println("PopupMenu.dismiss() called");
 	}
 
 	/**
@@ -346,6 +345,14 @@ public class PopupMenu {
 
 		@Override
 		public int addIntentOptions(int groupId, int itemId, int order, ComponentName caller, Intent[] specifics, Intent intent, int flags, MenuItem[] outSpecificItems) {
+			/* AOSP's MenuBuilder.addIntentOptions resolves the options
+			 * through PackageManager.queryIntentActivityOptions and
+			 * returns the number of items it added (queue item 361).
+			 * ATL resolves no cross-app activities (that PackageManager
+			 * hook returns null - apps here are single-package, nothing
+			 * else can be offered), and AOSP's own code turns a null
+			 * list into N = 0, so 0 added items is AOSP's answer here,
+			 * not a shortcut. */
 			return 0;
 		}
 
@@ -494,9 +501,24 @@ public class PopupMenu {
 			return this;
 		}
 
+		/* Action view (queue items 338, 339, 342): AOSP's MenuItemImpl stores
+		 * the view (giving it the item id when it has none) and getActionView
+		 * answers with it; the *consumer* is the action bar presenter, which a
+		 * popup has no counterpart to — which is why AOSP's own popup answers
+		 * expandActionView()/isActionViewExpanded() are false (its
+		 * MenuBuilder.expandItemActionView only succeeds via presenters that
+		 * can expand). AOSP's getActionView also lazily creates a view from an
+		 * ActionProvider; this MenuItem has none (no setActionProvider). The
+		 * storage round-trip is what the setter/getter pair promises, so it
+		 * is kept even though no GMenu row can host the view. */
+		private View atl_action_view = null;
+
 		@Override
 		public MenuItem setActionView(View actionView) {
-			// GMenu popover rows are label-only; nothing can host the view.
+			atl_action_view = actionView;
+			if (actionView != null && actionView.getId() == View.NO_ID && id > 0) {
+				actionView.setId(id);
+			}
 			return this;
 		}
 
@@ -543,13 +565,15 @@ public class PopupMenu {
 
 		@Override
 		public MenuItem setActionView(int resId) {
-			// Label-only popover rows (see setActionView(View)).
-			return this;
+			/* AOSP inflates the layout (into a throwaway LinearLayout shell)
+			 * and routes it through setActionView(View) (queue item 339). */
+			return setActionView(LayoutInflater.from(mContext)
+			    .inflate(resId, new LinearLayout(mContext), false));
 		}
 
 		@Override
 		public View getActionView() {
-			return null;
+			return atl_action_view;
 		}
 
 		@Override
@@ -574,13 +598,35 @@ public class PopupMenu {
 			return this;
 		}
 
+		/* Keyboard shortcuts (queue items 352, 353, 355): AOSP's
+		 * MenuItemImpl stores the chars (alphabetic lower-cased by
+		 * setAlphabeticShortcut; setShortcut stores both directly) for its
+		 * menu key-shortcut handling; GMenu popups never process
+		 * shortcuts, but MenuItem's getter pair (missing from the fork's
+		 * interface until now) round-trips what was set. */
+		private char atl_shortcut_alphabetic_char = '\0';
+
+		private char atl_shortcut_numeric_char = '\0';
+
 		@Override
 		public MenuItem setAlphabeticShortcut(char alphaChar) {
+			if (atl_shortcut_alphabetic_char == alphaChar)
+				return this;
+			atl_shortcut_alphabetic_char = Character.toLowerCase(alphaChar);
 			return this;
 		}
 
 		@Override
-		public MenuItem setShortcut(char numeric, char alpha) { return this; }
+		public char getAlphabeticShortcut() {
+			return atl_shortcut_alphabetic_char;
+		}
+
+		@Override
+		public MenuItem setShortcut(char numeric, char alpha) {
+			atl_shortcut_numeric_char = numeric;
+			atl_shortcut_alphabetic_char = Character.toLowerCase(alpha);
+			return this;
+		}
 
 		@Override
 		public int getOrder() {
@@ -604,16 +650,30 @@ public class PopupMenu {
 
 		@Override
 		public MenuItem setNumericShortcut(char numericChar) {
+			if (atl_shortcut_numeric_char == numericChar)
+				return this;
+			atl_shortcut_numeric_char = numericChar;
 			return this;
 		}
 
 		@Override
+		public char getNumericShortcut() {
+			return atl_shortcut_numeric_char;
+		}
+
+		@Override
 		public boolean expandActionView() {
+			/* AOSP's popup answer (queue item 343): expansion goes through
+			 * MenuBuilder.expandItemActionView to presenters that can host an
+			 * expanded view; nothing can in a popup, so AOSP returns false
+			 * here too. */
 			return false;
 		}
 
 		@Override
 		public boolean isActionViewExpanded() {
+			/* mIsActionViewExpanded can only be set by the expand path above,
+			 * which is false in popups (AOSP), so the flag is always false. */
 			return false;
 		}
 
@@ -625,6 +685,11 @@ public class PopupMenu {
 
 		@Override
 		public MenuItem setIconTintList(ColorStateList tint) {
+			/* AOSP stores mIconTintList for the action bar's item view; a
+			 * GMenu popover row is label-only (the icon itself is stored for
+			 * getIcon, but nothing renders it) and there is no getter for the
+			 * tint at this API level (queue item 337), so nothing can read it
+			 * back in a popup either - faithful no-op. */
 			return this;
 		}
 	}

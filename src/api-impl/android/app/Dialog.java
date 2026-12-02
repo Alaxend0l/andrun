@@ -48,7 +48,12 @@ public class Dialog implements Window.Callback, DialogInterface {
 	}
 
 	public final boolean requestWindowFeature(int featureId) {
-		return false;
+		/* AOSP asks the dialog's Window (return mWindow.requestFeature(
+		 * featureId)); do the same, like Activity.requestWindowFeature.
+		 * Window.requestFeature answers no for every feature in this fork
+		 * (GTK-backed window, no PhoneWindow feature flags - queue item
+		 * 208), so the answer is unchanged; the point is one path. */
+		return getWindow().requestFeature(featureId);
 	}
 
 	public Context getContext() {
@@ -78,9 +83,27 @@ public class Dialog implements Window.Callback, DialogInterface {
 
 	public void setOwnerActivity(Activity activity) {}
 
-	public void setCancelable(boolean cancelable) {}
+	private boolean mCancelable = true; // AOSP default (oreo-release Dialog)
 
-	public void setOnCancelListener(OnCancelListener onCancelListener) {}
+	public void setCancelable(boolean cancelable) {
+		/* AOSP stores it and re-arms the window (updateWindowForCancelable:
+		 * close-on-touch-outside follows cancelability, and the back key only
+		 * cancels a cancelable dialog). This fork's dialog windows are native;
+		 * the native side has no cancelable hook (only setCanceledOnTouchOutside),
+		 * so the flag is kept here as the state the getters/subclasses see. */
+		mCancelable = cancelable;
+	}
+
+	private OnCancelListener onCancelListener = null;
+
+	public void setOnCancelListener(OnCancelListener onCancelListener) {
+		/* AOSP stores it and fires it from the dismiss handler when the
+		 * dialog was cancelled (cancel(), back press, touch-outside), not on
+		 * plain dismiss(). AOSP also rejects this if setCancelMessage() was
+		 * used (IllegalStateException); setCancelMessage is an empty stub
+		 * here, so there is nothing to conflict with. */
+		this.onCancelListener = onCancelListener;
+	}
 
 	public void setOnDismissListener(OnDismissListener onDismissListener) {
 		this.onDismissListener = onDismissListener;
@@ -91,7 +114,6 @@ public class Dialog implements Window.Callback, DialogInterface {
 	}
 
 	public void show() {
-		System.out.println("showing the Dialog " + this);
 		Runnable action = new Runnable() {
 			@Override
 			public void run() {
@@ -165,57 +187,83 @@ public class Dialog implements Window.Callback, DialogInterface {
 	}
 
 	public class Builder {
-		public Builder(Context context) {
-			System.out.println("making a Dialog$Builder");
-		}
+		public Builder(Context context) {}
 	}
 
 	@Override
 	public void onContentChanged() {
 	}
+	/* Window.Callback menu hooks, AOSP's Dialog defaults (oreo-release
+	 * Dialog.java). They threw UnsupportedOperationException: a live crash
+	 * class if anything ever routed a dialog window's menu events here
+	 * (nothing does yet - the fork's menu path only drives the Activity's
+	 * callbacks - so this is compile + gate verified, not witnessed).
+	 * AOSP's onPanelClosed/onMenuOpened only act for FEATURE_ACTION_BAR,
+	 * which this fork does not use, so they reduce to do-nothing/true. */
 	@Override
 	public boolean onCreatePanelMenu(int featureId, Menu menu) {
-		// TODO Auto-generated method stub
-		throw new UnsupportedOperationException("Unimplemented method 'onCreatePanelMenu'");
+		if (featureId == Window.FEATURE_OPTIONS_PANEL) {
+			return onCreateOptionsMenu(menu);
+		}
+		return false;
 	}
 	@Override
 	public View onCreatePanelView(int featureId) {
-		// TODO Auto-generated method stub
-		throw new UnsupportedOperationException("Unimplemented method 'onCreatePanelView'");
+		return null;
 	}
 	@Override
 	public boolean onPreparePanel(int featureId, View view, Menu menu) {
-		// TODO Auto-generated method stub
-		throw new UnsupportedOperationException("Unimplemented method 'onPreparePanel'");
+		if (featureId == Window.FEATURE_OPTIONS_PANEL && menu != null) {
+			return onPrepareOptionsMenu(menu) && menu.hasVisibleItems();
+		}
+		return true;
 	}
 	@Override
 	public boolean onMenuItemSelected(int featureId, MenuItem item) {
-		// TODO Auto-generated method stub
-		throw new UnsupportedOperationException("Unimplemented method 'onMenuItemSelected'");
+		return false;
 	}
 	@Override
 	public void onPanelClosed(int featureId, Menu menu) {
-		// TODO Auto-generated method stub
-		throw new UnsupportedOperationException("Unimplemented method 'onPanelClosed'");
 	}
 
 	@Override
 	public boolean onMenuOpened(int featureId, Menu menu) {
-		// TODO Auto-generated method stub
-		throw new UnsupportedOperationException("Unimplemented method 'onMenuOpened'");
+		return true;
+	}
+
+	/* AOSP's overridable dialog-menu hooks (oreo-release Dialog: both
+	 * return true by default); apps subclass Dialog and override these. */
+	public boolean onCreateOptionsMenu(Menu menu) {
+		return true;
+	}
+
+	public boolean onPrepareOptionsMenu(Menu menu) {
+		return true;
 	}
 
 	protected void onCreate(Bundle savedInstanceState) {
-		System.out.println("- onCreate - Dialog!");
+		/* Empty, as in AOSP (oreo-release Dialog.onCreate) - apps
+		 * override this. */
 	}
 
 	public void hide() {
-		System.out.println("hiding the Dialog " + this);
 		nativeClose(nativePtr);
 	}
 
 	@Override
 	public void cancel() {
+		/* AOSP's cancel() dismisses with cancel = true, and the dialog's
+		 * handler then dispatches OnCancelListener.onCancel on the main
+		 * looper; a plain dismiss() never fires it. Post the callback
+		 * before dismiss()'s delayed close runs so cancel is seen first. */
+		if (onCancelListener != null) {
+			new Handler(Looper.getMainLooper()).post(new Runnable() {
+				@Override
+				public void run() {
+					onCancelListener.onCancel(Dialog.this);
+				}
+			});
+		}
 		dismiss();
 	}
 
@@ -228,10 +276,27 @@ public class Dialog implements Window.Callback, DialogInterface {
 	public void setDismissMessage(Message msg) {}
 
 	public boolean onTouchEvent(MotionEvent event) {
+		/* AOSP's default (oreo-release Dialog.onTouchEvent) cancels the
+		 * dialog when mWindow.shouldCloseOnTouch() says the touch was outside
+		 * the window bounds, and returns false otherwise. This fork has no
+		 * Window.shouldCloseOnTouch, and its native window never dispatches
+		 * Window.Callback.onTouchEvent (touches go to the view tree), so this
+		 * is unreachable; false - "not consumed" - is what AOSP answers when
+		 * the dialog is not cancelable or the touch is inside. */
 		return false;
 	}
 
-	public void setOnKeyListener(OnKeyListener onKeyListener) {}
+	private OnKeyListener mOnKeyListener = null;
+
+	public void setOnKeyListener(OnKeyListener onKeyListener) {
+		/* AOSP stores it (oreo-release Dialog:1346) and dispatchKeyEvent runs
+		 * it first (Dialog:776: mOnKeyListener.onKey(this, keyCode, event)).
+		 * This fork's native dialog window has no key routing yet, so nothing
+		 * calls it - storing the listener completes the API surface; the
+		 * DialogInterface.OnKeyListener.onKey declaration was also missing
+		 * (empty marker) and is added in DialogInterface.java. */
+		mOnKeyListener = onKeyListener;
+	}
 
 	public View getCurrentFocus() {
 		return null;

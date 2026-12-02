@@ -268,8 +268,17 @@ public class ViewGroup extends View implements ViewParent, ViewManager {
 
 	public void attachViewToParent(View view, int index, LayoutParams params) {
 		if (!detachedChildren.remove(view)) {
+			/* Never detached (addView/detachViewFromParent pairing misuse,
+			 * e.g. Recycler views that re-attach without detaching):
+			 * addViewInternal already inserts the view into the child list
+			 * *and* the native widget, so returning here is required - the
+			 * tail below would insert it a second time (the old bug). */
 			addViewInternal(view, index, params, false);
+			return;
 		}
+		/* Was detached with detachViewFromParent: it stayed parented and
+		 * native-attached, only missing from `children` - the tail re-adds
+		 * it at the right slot. */
 		if (!checkLayoutParams(params))
 			params = generateLayoutParams(params);
 
@@ -334,7 +343,26 @@ public class ViewGroup extends View implements ViewParent, ViewManager {
 	}
 
 	public void bringChildToFront(View child) {
-		// TODO: actually implement this (might make sense to implement it in the subclasses instead), when applicable
+		/* AOSP: move the child to the end of the drawing order, leaving it
+		 * in the group (no hierarchy-change callbacks). The fork had a
+		 * `// TODO` no-op here and an empty View.bringToFront(), so
+		 * "raise this view" did nothing at all (queue item 206).
+		 *
+		 * In ATL the drawing order *is* the native child order: the
+		 * wrapper snapshots its GTK child and GTK paints siblings in
+		 * order, which is why addViewInternal() computes a sorted index
+		 * before calling native_addView. So both halves are moved: the
+		 * Java list, and the native widget via native_addView. That call
+		 * walks GTK's siblings to reach `index` and appends when it runs
+		 * off the end, so index = children.size() appends the already
+		 * attached widget (one more than the fresh-add case, where the
+		 * child is not in GTK's list yet). */
+		if (child.parent != this)
+			return;
+		if (!children.remove(child))
+			return;
+		children.add(child);
+		native_addView(widget, child.widget, children.size(), child.getLayoutParams());
 	}
 
 	/**
@@ -500,7 +528,12 @@ public class ViewGroup extends View implements ViewParent, ViewManager {
 		return false;
 	}
 
-	public void setClipToPadding(boolean clipToPadding) {}
+	private boolean clipToPadding = true; /* AOSP default */
+	private boolean clipChildren = true;  /* AOSP default */
+
+	public void setClipToPadding(boolean clipToPadding) {
+		this.clipToPadding = clipToPadding;
+	}
 
 	public View findViewById(int id) {
 		if (Log.isLoggable(TAG, Log.VERBOSE))
@@ -538,7 +571,9 @@ public class ViewGroup extends View implements ViewParent, ViewManager {
 
 	public void setTouchscreenBlocksFocus(boolean touchscreenBlocksFocus) {}
 
-	public void setClipChildren(boolean clipChildren) {}
+	public void setClipChildren(boolean clipChildren) {
+		this.clipChildren = clipChildren;
+	}
 
 	@Override
 	/* Copyright (C) 2006 The Android Open Source Project */
@@ -588,6 +623,22 @@ public class ViewGroup extends View implements ViewParent, ViewManager {
 	}
 
 	@Override
+	public View findFocus() {
+		/* AOSP's ViewGroup walks the subtree; the fork tracks no
+		 * mFocused child, so ask GTK per child (isFocused is the view
+		 * itself, see View.findFocus). Children are walked in order,
+		 * matching AOSP's "first focused child". */
+		if (isFocused())
+			return this;
+		for (View child : children) {
+			View focused = child.findFocus();
+			if (focused != null)
+				return focused;
+		}
+		return null;
+	}
+
+	@Override
 	public View findViewWithTag(Object tag) {
 		if (Objects.equals(tag, getTag()))
 			return this;
@@ -620,7 +671,12 @@ public class ViewGroup extends View implements ViewParent, ViewManager {
 	}
 
 	public void offsetChildrenTopAndBottom(int offset) {
-		// FIXME
+		/* AOSP: shift every child's top/bottom; callers (AbsListView/GridView
+		 * gap correction, scrolling) invalidate themselves afterwards. */
+		final int count = getChildCount();
+		for (int i = 0; i < count; i++) {
+			getChildAt(i).offsetTopAndBottom(offset);
+		}
 	}
 
 	private native void native_offsetRect(long from_widget, long to_widget, Rect rect);
@@ -633,7 +689,7 @@ public class ViewGroup extends View implements ViewParent, ViewManager {
 		native_offsetRect(widget, descendant.widget, rect);
 	}
 
-	public boolean getClipToPadding() { return false; }
+	public boolean getClipToPadding() { return clipToPadding; }
 
 	public boolean isTransitionGroup() { return false; }
 
@@ -841,7 +897,7 @@ public class ViewGroup extends View implements ViewParent, ViewManager {
 	public void requestChildFocus(View child, View focused) {}
 
 	public boolean getClipChildren() {
-		return false;
+		return clipChildren;
 	}
 
 	@Override

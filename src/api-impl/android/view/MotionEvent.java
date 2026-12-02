@@ -1363,9 +1363,6 @@ public final class MotionEvent extends InputEvent {
 	                                                      int pointerIndex, PointerProperties outPointerProperties);
 
 	private static native void nativeScale(int nativePtr, float scale);
-	private static /* native */ void nativeTransform(int nativePtr, Matrix matrix) {
-	}
-
 	private static final int X_OFFSET = 0;
 	private static final int Y_OFFSET = 1;
 	private static final int RAW_X_OFFSET = 2;
@@ -1380,6 +1377,61 @@ public final class MotionEvent extends InputEvent {
 	/* probably don't need multitouch handling for this...? */
 	float scroll_dx;
 	float scroll_dy;
+
+	/* AOSP keeps this state in the native event
+	 * (core/jni/android_view_MotionEvent.cpp); this implementation
+	 * builds events in Java (the JNI only calls the constructors
+	 * below), so it lives here. Queue items 374, 375, 379, 381: the
+	 * obtain(...) paths dropped the matching arguments and the getters
+	 * answered constants instead. Defaults are what AOSP's input layer
+	 * gives the events ATL actually produces: they all come from one
+	 * virtual touchscreen (api-impl-jni/views/android_view_View.c,
+	 * SOURCE_TOUCHSCREEN) with no pressure/size/tilt axes, and
+	 * frameworks/native's TouchInputMapper gives such a device
+	 * "pressure = isHovering ? 0 : 1" and size 0 (the PressureCalibration
+	 * default and SizeCalibration NONE branches, android16-release).
+	 */
+	private int atl_meta_state = 0;
+
+	private int atl_edge_flags = 0;
+
+	private int atl_flags = 0;
+
+	private int atl_button_state = ATL_BUTTON_STATE_UNSPECIFIED;
+
+	private int atl_device_id = ATL_VIRTUAL_TOUCHSCREEN_DEVICE_ID;
+
+	private long atl_down_time = ATL_DOWN_TIME_UNSET;
+
+	/* Per-pointer axis values from the caller's PointerCoords (queue
+	 * item 402: getTouchMajor/getToolMinor/getAxisValue/... answered
+	 * the constant 0 of the nativeGetAxisValue stub, discarding axes
+	 * an obtain(...) caller had described). AOSP keeps them in the
+	 * event's PointerCoords samples (libinput Input.cpp), and
+	 * PointerCoords.getAxisValue answers 0 for axes nobody set - which
+	 * is also the answer for events the JNI produces (that touchscreen
+	 * has no touch/tool axes: TouchInputMapper SizeCalibration::NONE
+	 * gives 0 for all of them). x/y stay in coords[] as the source of
+	 * truth (offsetLocation/scale/transform move those). */
+	private PointerCoords[] atl_axes = null;
+
+	/* AOSP takes the device id from the InputDevice that produced the
+	 * event. ATL has one input source and InputDevice.getDeviceIds()
+	 * lists exactly that one (id 0), so events report the same id -
+	 * otherwise InputDevice.getDevice(event.getDeviceId()) and
+	 * getDeviceIds() would disagree (obtain(...) callers can still
+	 * describe their own id). */
+	private static final int ATL_VIRTUAL_TOUCHSCREEN_DEVICE_ID = 0;
+
+	private static final long ATL_DOWN_TIME_UNSET = -1;
+
+	private static final int ATL_BUTTON_STATE_UNSPECIFIED = -1;
+
+	/* Down time of the gesture in progress: AOSP makes the time of the
+	 * ACTION_DOWN the down time of every later event of the same
+	 * gesture, which is the only way getDownTime() can answer what its
+	 * javadoc asks ("when the user originally pressed down"). */
+	private static long atl_gesture_down_time = 0;
 
 	private MotionEvent() {
 	}
@@ -1404,6 +1456,15 @@ public final class MotionEvent extends InputEvent {
 
 		this.ids = ids;
 		this.coords = coords;
+
+		/* Gesture down time (see atl_gesture_down_time): the primary
+		 * ACTION_DOWN starts the gesture, the rest of its events keep
+		 * reporting that time. */
+		if ((action & ACTION_MASK) == ACTION_DOWN) {
+			atl_gesture_down_time = eventTime;
+		}
+		atl_down_time = (atl_gesture_down_time != 0 && eventTime >= atl_gesture_down_time)
+		    ? atl_gesture_down_time : eventTime;
 	}
 
 	@Override
@@ -1478,13 +1539,28 @@ public final class MotionEvent extends InputEvent {
 		ev.eventTime = eventTime;
 		ev.ids = new int[pointerCount];
 		ev.coords = new float[pointerCount * 4];
+		ev.atl_axes = new PointerCoords[pointerCount];
 		for (int i = 0; i < pointerCount; i++) {
 			ev.ids[i] = pointerProperties[i].id;
 			ev.coords[i * 4] = pointerCoords[i].x;
 			ev.coords[i * 4 + 1] = pointerCoords[i].y;
 			ev.coords[i * 4 + 2] = pointerCoords[i].x;
 			ev.coords[i * 4 + 3] = pointerCoords[i].y;
+			/* Copy, so later changes to the caller's arrays do not move
+			 * the event under it (AOSP copies the samples too). */
+			ev.atl_axes[i] = new PointerCoords(pointerCoords[i]);
 		}
+		/* Queue items 374, 375, 379, 381: these arguments used to be
+		 * thrown away (the natives that would have stored them are not
+		 * part of this fork), so every getter below answered a constant
+		 * for events the caller had described in full. xPrecision and
+		 * yPrecision stay constant - this class reports 1 for both. */
+		ev.atl_down_time = downTime;
+		ev.atl_meta_state = metaState;
+		ev.atl_edge_flags = edgeFlags;
+		ev.atl_flags = flags;
+		ev.atl_button_state = buttonState;
+		ev.atl_device_id = deviceId;
 		return ev;
 	}
 
@@ -1587,9 +1663,24 @@ public final class MotionEvent extends InputEvent {
 			//                                 downTime * NS_PER_MS, eventTime * NS_PER_MS,
 			//                                 1, pp, pc);
 			ev.action = action;
-			ev.ids = new int[] {1};
-			ev.coords = new float[] {x, y, 0, 0};
+			/* AOSP's single-pointer obtain uses pointer id 0 (the
+			 * commented-out block above does the same); an id of 1 made
+			 * findPointerIndex(0) and friends miss their own pointer. */
+			ev.ids = new int[] {0};
+			/* Raw coordinates are the untransformed ones: AOSP's offset is
+			 * 0 for a fresh event, so raw == x/y rather than 0. */
+			ev.coords = new float[] {x, y, x, y};
 			ev.eventTime = eventTime;
+			ev.atl_down_time = downTime;
+			ev.atl_meta_state = metaState;
+			ev.atl_edge_flags = edgeFlags;
+			ev.atl_device_id = deviceId;
+			PointerCoords pc = new PointerCoords();
+			pc.x = x;
+			pc.y = y;
+			pc.pressure = pressure;
+			pc.size = size;
+			ev.atl_axes = new PointerCoords[] {pc};
 			return ev;
 		}
 	}
@@ -1670,6 +1761,20 @@ public final class MotionEvent extends InputEvent {
 		ev.ids = other.ids.clone();
 		ev.coords = other.coords.clone();
 		ev.eventTime = other.eventTime;
+		/* AOSP's obtain(other)/nativeCopy copies the whole event, down
+		 * time and meta state included; dropping them made a copied
+		 * event answer differently from the original. */
+		ev.atl_down_time = other.atl_down_time;
+		ev.atl_meta_state = other.atl_meta_state;
+		ev.atl_edge_flags = other.atl_edge_flags;
+		ev.atl_flags = other.atl_flags;
+		ev.atl_button_state = other.atl_button_state;
+		ev.atl_device_id = other.atl_device_id;
+		if (other.atl_axes != null) {
+			ev.atl_axes = new PointerCoords[other.atl_axes.length];
+			for (int i = 0; i < other.atl_axes.length; i++)
+				ev.atl_axes[i] = new PointerCoords(other.atl_axes[i]);
+		}
 
 		return ev;
 	}
@@ -1726,7 +1831,24 @@ public final class MotionEvent extends InputEvent {
 	 */
 	public final void scale(float scale) {
 		if (scale != 1.0f) {
-			nativeScale(mNativePtr, scale);
+			/* The natives of core/jni/android_view_MotionEvent.cpp are not
+			 * part of this fork (calling one raises UnsatisfiedLinkError), so
+			 * scale the stored coordinates the getters read: x/y and raw x/y
+			 * (AOSP scales the samples and the x/y offset, which is what raw
+			 * coordinates stand in for here). AOSP's PointerCoords::scale also
+			 * scales the touch/tool axes but not pressure/size (normalized) or
+			 * orientation (meaningless to scale) - libinput Input.cpp. */
+			for (int i = 0; i < coords.length; i++)
+				coords[i] *= scale;
+			if (atl_axes != null) {
+				for (int i = 0; i < atl_axes.length; i++) {
+					PointerCoords c = atl_axes[i];
+					c.setAxisValue(AXIS_TOUCH_MAJOR, c.getAxisValue(AXIS_TOUCH_MAJOR) * scale);
+					c.setAxisValue(AXIS_TOUCH_MINOR, c.getAxisValue(AXIS_TOUCH_MINOR) * scale);
+					c.setAxisValue(AXIS_TOOL_MAJOR, c.getAxisValue(AXIS_TOOL_MAJOR) * scale);
+					c.setAxisValue(AXIS_TOOL_MINOR, c.getAxisValue(AXIS_TOOL_MINOR) * scale);
+				}
+			}
 		}
 	}
 
@@ -1735,8 +1857,13 @@ public final class MotionEvent extends InputEvent {
 	 */
 	@Override
 	public final int getDeviceId() {
-		return 1; // FIXME: implement this properly
-			  //return nativeGetDeviceId(mNativePtr);
+		/* AOSP asks the native event, whose id comes from the InputDevice
+		 * that produced it. Every event here comes from the one virtual
+		 * touchscreen the GTK backend feeds (queue item 376: the FIXME asked
+		 * for "proper" device tracking - there is exactly one device to
+		 * track), so the fixed id is the answer; obtain(...) stores the id a
+		 * caller describes instead. */
+		return atl_device_id;
 	}
 
 	/**
@@ -1802,7 +1929,22 @@ public final class MotionEvent extends InputEvent {
 	 * @hide
 	 */
 	public final boolean isTouchEvent() {
-		return nativeIsTouchEvent(mNativePtr);
+		/* AOSP's answer (libinput MotionEvent.isTouchEvent, matching the
+		 * javadoc above): pointer-class source, and not one of the actions
+		 * where the pointer is not down. Implemented here because the native
+		 * it used to call does not exist in this fork, so every call raised
+		 * UnsatisfiedLinkError. */
+		if ((source & InputDevice.SOURCE_CLASS_MASK) != InputDevice.SOURCE_CLASS_POINTER)
+			return false;
+		switch (getActionMasked()) {
+			case ACTION_HOVER_ENTER:
+			case ACTION_HOVER_MOVE:
+			case ACTION_HOVER_EXIT:
+			case ACTION_SCROLL:
+				return false;
+			default:
+				return true;
+		}
 	}
 
 	/**
@@ -1811,8 +1953,12 @@ public final class MotionEvent extends InputEvent {
 	 * @see #FLAG_WINDOW_IS_OBSCURED
 	 */
 	public final int getFlags() {
-		// return nativeGetFlags(mNativePtr);
-		return 0;
+		/* Queue item 374. AOSP returns the event's flags; the input
+		 * dispatcher sets FLAG_WINDOW_IS_OBSCURED & friends while
+		 * dispatching, which ATL's window layer does not compute (recorded
+		 * gap), so the events it produces carry none - but an event built by
+		 * obtain(...) reports what the caller passed. */
+		return atl_flags;
 	}
 
 	/**
@@ -1830,7 +1976,7 @@ public final class MotionEvent extends InputEvent {
 	@Override
 	public final void setTainted(boolean tainted) {
 		final int flags = getFlags();
-		nativeSetFlags(mNativePtr, tainted ? flags | FLAG_TAINTED : flags & ~FLAG_TAINTED);
+		atl_flags = tainted ? flags | FLAG_TAINTED : flags & ~FLAG_TAINTED;
 	}
 
 	/**
@@ -1838,8 +1984,12 @@ public final class MotionEvent extends InputEvent {
 	 * a stream of position events.
 	 */
 	public final long getDownTime() {
-		return getEventTime(); // FIXME?
-				       //		return nativeGetDownTimeNanos(mNativePtr) / NS_PER_MS;
+		/* Queue item 381: it used to answer eventTime, i.e. every gesture
+		 * looked instantaneous (eventTime - downTime == 0) and apps that
+		 * measure how long a press lasted got 0. The constructor now keeps
+		 * the gesture's ACTION_DOWN time (AOSP does the same in its input
+		 * layer) and obtain(...) stores the downTime it is given. */
+		return atl_down_time == ATL_DOWN_TIME_UNSET ? eventTime : atl_down_time;
 	}
 
 	/**
@@ -1849,7 +1999,9 @@ public final class MotionEvent extends InputEvent {
 	 * @hide
 	 */
 	public final void setDownTime(long downTime) {
-		nativeSetDownTimeNanos(mNativePtr, downTime * NS_PER_MS);
+		/* Stored, not passed to nativeSetDownTimeNanos: that symbol is not in
+		 * this fork, so the call raised UnsatisfiedLinkError. */
+		atl_down_time = downTime;
 	}
 
 	/**
@@ -1880,7 +2032,11 @@ public final class MotionEvent extends InputEvent {
 	 */
 	@Override
 	public final long getEventTimeNano() {
-		return eventTime * 1000; // FIXME
+		/* AOSP returns the native event time in nanoseconds; eventTime is
+		 * milliseconds (SystemClock.uptimeMillis), so the conversion is
+		 * * NS_PER_MS - the previous * 1000 reported microseconds, a
+		 * thousandth of the real time (queue item 403). */
+		return eventTime * NS_PER_MS;
 	}
 
 	/**
@@ -1910,8 +2066,7 @@ public final class MotionEvent extends InputEvent {
 	 * @see #AXIS_PRESSURE
 	 */
 	public final float getPressure() {
-		//return nativeGetAxisValue(mNativePtr, AXIS_PRESSURE, 0, HISTORY_CURRENT);
-		return 0;
+		return getPressure(0);
 	}
 
 	/**
@@ -1921,7 +2076,7 @@ public final class MotionEvent extends InputEvent {
 	 * @see #AXIS_SIZE
 	 */
 	public final float getSize() {
-		return nativeGetAxisValue(mNativePtr, AXIS_SIZE, 0, HISTORY_CURRENT);
+		return getSize(0);
 	}
 
 	/**
@@ -1931,7 +2086,7 @@ public final class MotionEvent extends InputEvent {
 	 * @see #AXIS_TOUCH_MAJOR
 	 */
 	public final float getTouchMajor() {
-		return nativeGetAxisValue(mNativePtr, AXIS_TOUCH_MAJOR, 0, HISTORY_CURRENT);
+		return atlGetAxisValue(AXIS_TOUCH_MAJOR, 0);
 	}
 
 	/**
@@ -1941,7 +2096,7 @@ public final class MotionEvent extends InputEvent {
 	 * @see #AXIS_TOUCH_MINOR
 	 */
 	public final float getTouchMinor() {
-		return nativeGetAxisValue(mNativePtr, AXIS_TOUCH_MINOR, 0, HISTORY_CURRENT);
+		return atlGetAxisValue(AXIS_TOUCH_MINOR, 0);
 	}
 
 	/**
@@ -1951,7 +2106,7 @@ public final class MotionEvent extends InputEvent {
 	 * @see #AXIS_TOOL_MAJOR
 	 */
 	public final float getToolMajor() {
-		return nativeGetAxisValue(mNativePtr, AXIS_TOOL_MAJOR, 0, HISTORY_CURRENT);
+		return atlGetAxisValue(AXIS_TOOL_MAJOR, 0);
 	}
 
 	/**
@@ -1961,7 +2116,7 @@ public final class MotionEvent extends InputEvent {
 	 * @see #AXIS_TOOL_MINOR
 	 */
 	public final float getToolMinor() {
-		return nativeGetAxisValue(mNativePtr, AXIS_TOOL_MINOR, 0, HISTORY_CURRENT);
+		return atlGetAxisValue(AXIS_TOOL_MINOR, 0);
 	}
 
 	/**
@@ -1971,7 +2126,7 @@ public final class MotionEvent extends InputEvent {
 	 * @see #AXIS_ORIENTATION
 	 */
 	public final float getOrientation() {
-		return nativeGetAxisValue(mNativePtr, AXIS_ORIENTATION, 0, HISTORY_CURRENT);
+		return atlGetAxisValue(AXIS_ORIENTATION, 0);
 	}
 
 	/**
@@ -1988,7 +2143,7 @@ public final class MotionEvent extends InputEvent {
 			return scroll_dx;
 		else if (axis == AXIS_VSCROLL)
 			return scroll_dy;
-		return nativeGetAxisValue(mNativePtr, axis, 0, HISTORY_CURRENT);
+		return atlGetAxisValue(axis, 0);
 	}
 
 	/**
@@ -2039,7 +2194,15 @@ public final class MotionEvent extends InputEvent {
 	 * that pointer identifier.
 	 */
 	public final int findPointerIndex(int pointerId) {
-		return 0 /*nativeFindPointerIndex(mNativePtr, pointerId)*/;
+		/* Queue item 377: it answered 0 for every id, so a lookup of an id
+		 * this event does not contain claimed pointer 0 was correct. AOSP
+		 * returns the index whose PointerProperties id matches, or -1. */
+		int pointerCount = getPointerCount();
+		for (int i = 0; i < pointerCount; i++) {
+			if (getPointerId(i) == pointerId)
+				return i;
+		}
+		return -1;
 	}
 
 	/**
@@ -2080,6 +2243,26 @@ public final class MotionEvent extends InputEvent {
 		return coords[4 * pointerIndex + RAW_Y_OFFSET];
 	}
 
+	/* Axis values the caller described through PointerCoords (queue item
+	 * 402). x/y are read from coords[] because those are the fields this
+	 * class moves in offsetLocation()/scale()/transform(); every other
+	 * axis comes from the copied samples, and libinput's
+	 * PointerCoords::getAxisValue answers 0 for axes nobody set - which
+	 * is what the events the JNI produces report (that virtual
+	 * touchscreen reports no touch/tool/tilt axes: TouchInputMapper
+	 * SizeCalibration::NONE, android16-release). */
+	private float atlGetAxisValue(int axis, int pointerIndex) {
+		switch (axis) {
+			case AXIS_X:
+				return getX(pointerIndex);
+			case AXIS_Y:
+				return getY(pointerIndex);
+		}
+		if (atl_axes != null && pointerIndex >= 0 && pointerIndex < atl_axes.length)
+			return atl_axes[pointerIndex].getAxisValue(axis);
+		return 0f;
+	}
+
 	/**
 	 * Returns the current pressure of this event for the given pointer
 	 * <em>index</em> (use {@link #getPointerId(int)} to find the pointer
@@ -2094,8 +2277,22 @@ public final class MotionEvent extends InputEvent {
 	 * @see #AXIS_PRESSURE
 	 */
 	public final float getPressure(int pointerIndex) {
-		//return nativeGetAxisValue(mNativePtr, AXIS_PRESSURE, pointerIndex, HISTORY_CURRENT);
-		return 0;
+		if (atl_axes != null && pointerIndex >= 0 && pointerIndex < atl_axes.length)
+			return atl_axes[pointerIndex].getAxisValue(AXIS_PRESSURE);
+		/* Queue items 383, 384: 0 was not AOSP's answer. For a touchscreen
+		 * without a pressure axis - all ATL's events come from one -
+		 * frameworks/native's TouchInputMapper reports "pressure = isHovering
+		 * ? 0 : 1" (android16-release, the default PressureCalibration
+		 * branch), so a finger that is down reports 1.0. Scroll events are
+		 * not covered by that branch (hover only) and report 1 like a touch. */
+		switch (getActionMasked()) {
+			case ACTION_HOVER_ENTER:
+			case ACTION_HOVER_MOVE:
+			case ACTION_HOVER_EXIT:
+				return 0f;
+			default:
+				return 1f;
+		}
 	}
 
 	/**
@@ -2113,8 +2310,12 @@ public final class MotionEvent extends InputEvent {
 	 * @see #AXIS_SIZE
 	 */
 	public final float getSize(int pointerIndex) {
-		return 1; // arbitrary
-			  //		return nativeGetAxisValue(mNativePtr, AXIS_SIZE, pointerIndex, HISTORY_CURRENT);
+		/* obtain(...) callers get their PointerCoords size; for the events
+		 * the JNI produces a size-less touchscreen gives SizeCalibration::NONE,
+		 * and TouchInputMapper then reports size/touchMajor/touchMinor 0
+		 * (android16-release) - the arbitrary 1 that used to be here was not
+		 * AOSP's answer. */
+		return atlGetAxisValue(AXIS_SIZE, pointerIndex);
 	}
 
 	/**
@@ -2128,8 +2329,7 @@ public final class MotionEvent extends InputEvent {
 	 * @see #AXIS_TOUCH_MAJOR
 	 */
 	public final float getTouchMajor(int pointerIndex) {
-		return 2.5f; // arbitrary
-			     //		return nativeGetAxisValue(mNativePtr, AXIS_TOUCH_MAJOR, pointerIndex, HISTORY_CURRENT);
+		return atlGetAxisValue(AXIS_TOUCH_MAJOR, pointerIndex);
 	}
 
 	/**
@@ -2143,8 +2343,7 @@ public final class MotionEvent extends InputEvent {
 	 * @see #AXIS_TOUCH_MINOR
 	 */
 	public final float getTouchMinor(int pointerIndex) {
-		return 2.5f; // arbitrary
-			     //		return nativeGetAxisValue(mNativePtr, AXIS_TOUCH_MINOR, pointerIndex, HISTORY_CURRENT);
+		return atlGetAxisValue(AXIS_TOUCH_MINOR, pointerIndex);
 	}
 
 	/**
@@ -2160,7 +2359,7 @@ public final class MotionEvent extends InputEvent {
 	 * @see #AXIS_TOOL_MAJOR
 	 */
 	public final float getToolMajor(int pointerIndex) {
-		return nativeGetAxisValue(mNativePtr, AXIS_TOOL_MAJOR, pointerIndex, HISTORY_CURRENT);
+		return atlGetAxisValue(AXIS_TOOL_MAJOR, pointerIndex);
 	}
 
 	/**
@@ -2176,7 +2375,7 @@ public final class MotionEvent extends InputEvent {
 	 * @see #AXIS_TOOL_MINOR
 	 */
 	public final float getToolMinor(int pointerIndex) {
-		return nativeGetAxisValue(mNativePtr, AXIS_TOOL_MINOR, pointerIndex, HISTORY_CURRENT);
+		return atlGetAxisValue(AXIS_TOOL_MINOR, pointerIndex);
 	}
 
 	/**
@@ -2195,8 +2394,11 @@ public final class MotionEvent extends InputEvent {
 	 * @see #AXIS_ORIENTATION
 	 */
 	public final float getOrientation(int pointerIndex) {
-		return 0; // arbitrary
-			  //		return nativeGetAxisValue(mNativePtr, AXIS_ORIENTATION, pointerIndex, HISTORY_CURRENT);
+		/* AOSP reads AXIS_ORIENTATION, which only exists when the device
+		 * reports tilt (TouchInputMapper: orientation stays 0 otherwise) and
+		 * ATL's touchscreen reports none - 0 for its events; obtain(...) callers
+		 * get the axis they set (PointerCoords storage added with item 402). */
+		return atlGetAxisValue(AXIS_ORIENTATION, pointerIndex);
 	}
 
 	/**
@@ -2212,7 +2414,7 @@ public final class MotionEvent extends InputEvent {
 	 * @see #AXIS_Y
 	 */
 	public final float getAxisValue(int axis, int pointerIndex) {
-		return nativeGetAxisValue(mNativePtr, axis, pointerIndex, HISTORY_CURRENT);
+		return atlGetAxisValue(axis, pointerIndex);
 	}
 
 	/**
@@ -2259,8 +2461,13 @@ public final class MotionEvent extends InputEvent {
 	 * @see KeyEvent#getMetaState()
 	 */
 	public final int getMetaState() {
-		// return nativeGetMetaState(mNativePtr);
-		return 0;
+		/* Queue item 375: AOSP returns the modifier state the input reader
+		 * tracked when the event was made. ATL's GTK motion path does not
+		 * hand modifiers to the event, so the events it produces report 0 -
+		 * obtain(...) stores what the caller passed. Feeding GDK's modifier
+		 * state through the JNI input path is the follow-up that would make
+		 * the produced events report CTRL/SHIFT as AOSP does. */
+		return atl_meta_state;
 	}
 
 	/**
@@ -2275,7 +2482,10 @@ public final class MotionEvent extends InputEvent {
 	 * @see #BUTTON_BACK
 	 */
 	public final int getButtonState() {
-		// return nativeGetButtonState(mNativePtr);
+		if (atl_button_state != ATL_BUTTON_STATE_UNSPECIFIED)
+			return atl_button_state;
+		/* A touchscreen reports BUTTON_PRIMARY while a finger is down
+		 * (AOSP's input layer), which is what the events ATL produces are. */
 		if (getAction() == ACTION_DOWN || getAction() == ACTION_MOVE)
 			return BUTTON_PRIMARY;
 		else
@@ -2343,8 +2553,12 @@ public final class MotionEvent extends InputEvent {
 	 * @return Returns the number of historical points in the event.
 	 */
 	public final int getHistorySize() {
+		/* Queue item 380: 0 is AOSP's answer here. History comes from the
+		 * input reader batching samples that arrived between two dispatches
+		 * (nativeAddBatch above, which this fork never calls because GTK
+		 * delivers one motion per event); with no batch the count is 0 and
+		 * the getHistorical* calls see no positions, as in AOSP. */
 		return 0;
-		//return nativeGetHistorySize(mNativePtr);
 	}
 
 	/**
@@ -2760,8 +2974,11 @@ public final class MotionEvent extends InputEvent {
 	 * @see #EDGE_BOTTOM
 	 */
 	public final int getEdgeFlags() {
-		// return nativeGetEdgeFlags(mNativePtr);
-		return 0;
+		/* Queue item 379: AOSP returns EDGE_LEFT/EDGE_TOP/... set by the input
+		 * dispatcher when the gesture started at a screen edge; ATL's input
+		 * path never marks edges (recorded gap), so 0 for the events it
+		 * produces, and the caller's value for events from obtain(...). */
+		return atl_edge_flags;
 	}
 
 	/**
@@ -2820,7 +3037,70 @@ public final class MotionEvent extends InputEvent {
 			throw new IllegalArgumentException("matrix must not be null");
 		}
 
-		nativeTransform(mNativePtr, matrix);
+		/* AOSP's nativeTransform (core/jni/android_view_MotionEvent.cpp)
+		 * is not part of this fork, so apply the matrix here the way
+		 * AOSP does (libinput libs/input/Input.cpp MotionEvent::transform,
+		 * checked at android-7.1.0_r7; the JNI just hands over the matrix's
+		 * 9 values): points move with a perspective divide, window
+		 * coordinates change while the raw coordinates are preserved, and
+		 * the orientation axis is rotated. This class keeps window coords in
+		 * coords[X/Y] and raw in coords[RAW_*] directly (no x/y offset
+		 * fields, i.e. AOSP's offset == 0 case), so transform coords[X/Y]
+		 * and leave RAW alone. */
+		final float[] m = new float[9];
+		matrix.getValues(m);
+
+		/* How the origin moves, for the orientation vectors. */
+		float[] origin = new float[2];
+		atlTransformPoint(m, 0f, 0f, origin);
+
+		for (int i = 0; i < ids.length; i++) {
+			float[] p = new float[2];
+			atlTransformPoint(m, coords[4 * i + X_OFFSET], coords[4 * i + Y_OFFSET], p);
+			coords[4 * i + X_OFFSET] = p[0];
+			coords[4 * i + Y_OFFSET] = p[1];
+		}
+		if (atl_axes != null) {
+			for (int i = 0; i < atl_axes.length; i++) {
+				PointerCoords c = atl_axes[i];
+				c.setAxisValue(AXIS_ORIENTATION,
+						atlTransformAngle(m, c.getAxisValue(AXIS_ORIENTATION),
+								origin[0], origin[1]));
+			}
+		}
+	}
+
+	/* libinput Input.cpp transformPoint/transformAngle, transcribed
+	 * (including the multiply-by-zero when the perspective row maps to
+	 * 0, "apply the perspective transform like Skia"). */
+	private static void atlTransformPoint(float[] matrix, float x, float y, float[] out) {
+		float newX = matrix[0] * x + matrix[1] * y + matrix[2];
+		float newY = matrix[3] * x + matrix[4] * y + matrix[5];
+		float newZ = matrix[6] * x + matrix[7] * y + matrix[8];
+		if (newZ != 0.0f) {
+			newZ = 1.0f / newZ;
+		}
+		out[0] = newX * newZ;
+		out[1] = newY * newZ;
+	}
+
+	private static float atlTransformAngle(float[] matrix, float angleRadians,
+			float originX, float originY) {
+		/* A vector oriented angleRadians clockwise from vertical
+		 * (down is +Y, right is +X). */
+		float x = (float) Math.sin(angleRadians);
+		float y = -(float) Math.cos(angleRadians);
+		float[] p = new float[2];
+		atlTransformPoint(matrix, x, y, p);
+		x = p[0] - originX;
+		y = p[1] - originY;
+		float result = (float) Math.atan2(x, -y);
+		if (result < -Math.PI / 2) {
+			result += (float) Math.PI;
+		} else if (result > Math.PI / 2) {
+			result -= (float) Math.PI;
+		}
+		return result;
 	}
 
 	/**
@@ -3090,17 +3370,23 @@ public final class MotionEvent extends InputEvent {
 			msg.append(", id[").append(i).append("]=").append(getPointerId(i));
 			msg.append(", x[").append(i).append("]=").append(getX(i));
 			msg.append(", y[").append(i).append("]=").append(getY(i));
-			msg.append(", toolType[").append(i).append("]=").append(/*toolTypeToString(getToolType(i))*/ "FIXME");
+			/* Queue item 365: these fields used to print the literal
+			 * "FIXME". AOSP's toString() (core/java/android/view/
+			 * MotionEvent.java, android16-release) prints them through
+			 * the same helpers, which all exist here; the fork's field
+			 * list stays the older AOSP shape (no actionButton/
+			 * classification: those APIs are not here). */
+			msg.append(", toolType[").append(i).append("]=").append(toolTypeToString(getToolType(i)));
 		}
 
-		msg.append(", buttonState=").append(/*MotionEvent.buttonStateToString(getButtonState())*/ "FIXME");
-		msg.append(", metaState=").append(/*KeyEvent.metaStateToString(getMetaState())*/ "FIXME");
-		msg.append(", flags=0x").append(/*Integer.toHexString(getFlags())*/ "FIXME");
-		msg.append(", edgeFlags=0x").append(/*Integer.toHexString(getEdgeFlags())*/ "FIXME");
+		msg.append(", buttonState=").append(buttonStateToString(getButtonState()));
+		msg.append(", metaState=").append(KeyEvent.metaStateToString(getMetaState()));
+		msg.append(", flags=0x").append(Integer.toHexString(getFlags()));
+		msg.append(", edgeFlags=0x").append(Integer.toHexString(getEdgeFlags()));
 		msg.append(", pointerCount=").append(pointerCount);
-		msg.append(", historySize=").append(/*getHistorySize()*/ "FIXME");
+		msg.append(", historySize=").append(getHistorySize());
 		msg.append(", eventTime=").append(getEventTime());
-		msg.append(", downTime=").append(/*getDownTime()*/ "FIXME");
+		msg.append(", downTime=").append(getDownTime());
 		msg.append(", deviceId=").append(getDeviceId());
 		msg.append(", source=0x").append(Integer.toHexString(getSource()));
 		msg.append(" }");

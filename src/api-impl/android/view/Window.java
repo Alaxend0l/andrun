@@ -49,6 +49,10 @@ public class Window {
 		// DecorView grabs all touch events and propagates them in Java
 		decorView.native_registerTouchEventPropagation(decorView.widget);
 		decorView.setId(android.R.id.content);
+		// Element-addressed interaction (harness): registers this window's
+		// view tree for the gated ATL_ELEMENT_DUMP=DIR dump; no-op unless
+		// the env var is set (android.atl.ATLElementDump).
+		android.atl.ATLElementDump.register(decorView);
 	}
 
 	public void set_native_window(long native_window) {
@@ -104,6 +108,19 @@ public class Window {
 		}
 	}
 
+	public boolean superDispatchKeyEvent(KeyEvent event) {
+		/* AOSP PhoneWindow.superDispatchKeyEvent dispatches into the decor
+		 * view; the fork's Window is concrete and holds the decor view
+		 * directly. ATL's real key input comes from GTK straight to the
+		 * focused widget's View.dispatchKeyEvent (api-impl-jni/widgets/
+		 * WrapperWidget.c), so this chain matters for apps that route key
+		 * events through an Activity themselves. Known gap: the fork's
+		 * ViewGroup.dispatchKeyEvent does not fall through to focused
+		 * children (AOSP ViewGroup dispatches to mFocused first), so only
+		 * the decor view itself sees the event here. */
+		return decorView != null && decorView.dispatchKeyEvent(event);
+	}
+
 	public View getDecorView() {
 		return decorView;
 	}
@@ -113,6 +130,15 @@ public class Window {
 	}
 
 	public boolean requestFeature(int featureId) {
+		/* No window feature can be granted: ATL's window is a GTK window
+		 * whose decorations, focus ring and title come from GTK/the window
+		 * manager, and the fork has no PhoneWindow-style feature flags that
+		 * change the decor (FEATURE_NO_TITLE, FEATURE_ACTION_BAR ...). The
+		 * action bar that Window.getActionBar() hands out is built
+		 * regardless of a request. So "not supported" is the honest answer
+		 * and callers fall back the way they do on a window that lacks the
+		 * feature (queue item 208, reached from Activity.requestWindowFeature,
+		 * which now delegates here instead of answering in the Activity). */
 		return false;
 	}
 
@@ -213,6 +239,23 @@ public class Window {
 		return false;
 	}
 
+	/* Volume-control stream (queue item 266): AOSP's PhoneWindow keeps
+	 * this and its key handling routes the hardware volume keys to it.
+	 * Stored and read back now, so the pair round-trips; **gap: ATL has
+	 * no Android-side volume-key routing** (audio comes from the host, so
+	 * nothing consumes the stream type). AOSP's default is
+	 * AudioManager.USE_DEFAULT_STREAM_TYPE (-1), which the fork does not
+	 * declare as a constant. */
+	private int atl_volume_control_stream = -1 /* USE_DEFAULT_STREAM_TYPE */;
+
+	public void setVolumeControlStream(int streamType) {
+		atl_volume_control_stream = streamType;
+	}
+
+	public int getVolumeControlStream() {
+		return atl_volume_control_stream;
+	}
+
 	public void setTitle(CharSequence title) {
 		set_title(native_window, title != null ? title.toString() : context.getPackageName());
 	}
@@ -260,6 +303,19 @@ public class Window {
 	public void setWindowAnimations(int resId) {}
 
 	public void setDimAmount(float dimAmount) {}
+
+	/* Close-on-touch-outside (queue item 289): AOSP keeps it on the
+	 * window (mCloseOnTouchOutside, default false) for its decor's
+	 * outside-touch handler to finish the activity;
+	 * Activity.setFinishOnTouchOutside is a pass-through to this. ATL
+	 * receives no outside-window touches at all (**gap:
+	 * outside-touch dispatch**), so the flag is stored as API state with
+	 * no consumer. */
+	private boolean atl_close_on_touch_outside = false;
+
+	public void setCloseOnTouchOutside(boolean close) {
+		atl_close_on_touch_outside = close;
+	}
 
 	private native void set_title(long native_window, String title);
 	public native void take_input_queue(long native_window, InputQueue.Callback callback, InputQueue queue);

@@ -773,6 +773,12 @@ public class Intent implements Parcelable {
 		return "Intent [component=" + component + ", extras=" + extras + ", action=" + action + ", type=" + type + ", uri=" + data + "]";
 	}
 
+	/* AOSP static factory the fork did not declare (queue item 209 uses
+	 * it): an ACTION_MAIN intent targeting the component. */
+	public static Intent makeMainActivity(ComponentName componentName) {
+		return new Intent(ACTION_MAIN).setComponent(componentName);
+	}
+
 	public static Intent createChooser(Intent target, CharSequence title) {
 		return target;
 	}
@@ -829,18 +835,43 @@ public class Intent implements Parcelable {
 		return extras.getStringArrayList(name);
 	}
 
+	/* Clip data (queue item 169 pair): AOSP keeps the ClipData on the
+	 * Intent (content:// drags and share flows read it back); the fork
+	 * dropped it and answered null. */
+	private ClipData atl_clip_data = null;
+
 	public ClipData getClipData() {
-		return null;
+		return atl_clip_data;
 	}
 
 	public static class ShortcutIconResource {
 
+		/* AOSP's public fields (the parcelable shape the launcher
+		 * shortcuts API passes around); the fork had none of them, so
+		 * fromContext could only hand back an empty object and the
+		 * caller's icon was silently lost (queue item 254). The fork's
+		 * class is a plain data holder rather than a Parcelable — nothing
+		 * parcels it here. */
+		public String packageName;
+		public String resourceName;
+
 		public static ShortcutIconResource fromContext(Context context, int id) {
-			return new ShortcutIconResource();
+			/* AOSP: the package that owns the resource plus its
+			 * "package:type/entry" name. */
+			ShortcutIconResource icon = new ShortcutIconResource();
+			icon.packageName = context.getPackageName();
+			icon.resourceName = context.getResources().getResourceName(id);
+			return icon;
 		}
 	}
 
-	public void setExtrasClassLoader(ClassLoader loader) {}
+	/* Bundle already carries its class loader (used when unparceling
+	 * extras); the Intent-level setter was empty and silently dropped
+	 * it (queue item 162). */
+	public void setExtrasClassLoader(ClassLoader loader) {
+		if (extras != null)
+			extras.setClassLoader(loader);
+	}
 
 	@Export
 	public Intent setClassName(Context packageContext, String className) {
@@ -870,7 +901,27 @@ public class Intent implements Parcelable {
 	}
 
 	public int filterHashCode() {
-		return 0;
+		/* AOSP sums the hashes of everything an IntentFilter matches on
+		 * (queue item 280) — callers use it to bucket filter-equivalent
+		 * intents; the fork returned a constant 0, so every intent
+		 * collided in every such bucket. Ported against the fields this
+		 * Intent has: AOSP also hashes mIdentifier, which the fork does
+		 * not carry at all. */
+		int code = 0;
+		if (action != null)
+			code += action.hashCode();
+		if (data != null)
+			code += data.hashCode();
+		if (type != null)
+			code += type.hashCode();
+		if (packageName != null)
+			code += packageName.hashCode();
+		if (component != null)
+			code += component.hashCode();
+		Set<String> categories = getCategories();
+		if (categories != null)
+			code += categories.hashCode();
+		return code;
 	}
 
 	public static Intent parseIntent(Resources res, XmlPullParser parser, AttributeSet attrs) {
@@ -897,17 +948,27 @@ public class Intent implements Parcelable {
 		return component;
 	}
 
-	public void setSourceBounds(Rect sourceBounds) {}
+	/* Source bounds (queue items 264, 265): AOSP keeps a copy here (the
+	 * system sets it for drag-and-drop and launcher flows) and hands back
+	 * a copy; the fork dropped the value and answered null, so an app
+	 * reading back its own intent lost it. */
+	private Rect atl_source_bounds = null;
+
+	public void setSourceBounds(Rect sourceBounds) {
+		atl_source_bounds = sourceBounds != null ? new Rect(sourceBounds) : null;
+	}
 
 	public Rect getSourceBounds() {
-		return null;
+		return atl_source_bounds != null ? new Rect(atl_source_bounds) : null;
 	}
 
 	public void setSelector(Intent selector) {
 		this.selector = selector;
 	}
 
-	public void setClipData(ClipData clip) {}
+	public void setClipData(ClipData clip) {
+		atl_clip_data = clip;
+	}
 
 	public String resolveType(Context context) {
 		return type;

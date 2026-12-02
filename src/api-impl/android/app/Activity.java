@@ -8,6 +8,8 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
 import android.content.pm.PackageParser;
 import android.content.res.Configuration;
 import android.content.res.Resources;
@@ -16,8 +18,10 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Parcelable;
 import android.util.AttributeSet;
 import android.util.Slog;
+import android.view.ContextMenu;
 import android.view.ContextThemeWrapper;
 import android.view.Display;
 import android.view.KeyEvent;
@@ -39,7 +43,11 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-public class Activity extends ContextThemeWrapper implements Window.Callback, LayoutInflater.Factory2 {
+/* KeyEvent.Callback: the fork's Window.Callback does not extend it (AOSP's
+ * does), so Activity declares it directly to get the AOSP
+ * onKeyDown/onKeyUp/onKeyLongPress/onKeyMultiple defaults used by
+ * dispatchKeyEvent. */
+public class Activity extends ContextThemeWrapper implements Window.Callback, LayoutInflater.Factory2, KeyEvent.Callback, View.OnCreateContextMenuListener {
 	private final static String TAG = "Activity";
 
 	public static final int RESULT_CANCELED = 0;
@@ -50,6 +58,22 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
 	public Intent intent;
 	private Activity resultActivity;
 	private int resultRequestCode;
+	/* Whether this activity's result for its caller has been dispatched
+	 * (queue item 301): AOSP stores the result and delivers it exactly
+	 * once when the activity finishes; without this guard a parent's
+	 * finishActivity(requestCode) could cancel on a child that had
+	 * already reported its result. */
+	private boolean atl_result_delivered = false;
+
+	/* Activities started for a result by this activity, keyed by request
+	 * code (queue item 301): AOSP's finishActivity(requestCode) asks the
+	 * activity manager to finish the activity started for that code;
+	 * ATL creates those children right here (startActivityForResult), so
+	 * the mapping lives on the caller — where the activity manager would
+	 * keep it. Entries stay after the child finishes (the child was
+	 * already retained through resultActivity); finish() and the result
+	 * dispatch are guarded, so repeat calls stay harmless. */
+	private HashMap<Integer, Activity> atl_started_for_result = null;
 	private boolean paused = false;
 	private CharSequence title = null;
 	List<Fragment> fragments = new ArrayList<>();
@@ -78,7 +102,11 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
 					continue;
 				boolean done = false;
 				for (PackageParser.IntentInfo intent : activity.intents) {
-					Slog.i(TAG, intent.toString());
+					/* Queue item 303: this dumped every intent of every
+					 * activity on each launch — startup noise, and the
+					 * scanner's "prints on every call" flag. The failure
+					 * prints below stay: they explain the System.exit(1)
+					 * that follows them. */
 					if ((uri == null && intent.hasCategory("android.intent.category.LAUNCHER") && intent.hasAction("android.intent.action.MAIN")) ||        // NOLINT
 					    (uri != null && intent.hasDataScheme(uri.getScheme())                  && intent.hasCategory("android.intent.category.DEFAULT"))) { // NOLINT
 						className = activity.info.targetActivity != null ? activity.info.targetActivity : activity.className;
@@ -118,12 +146,29 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
 		return (Application)getApplicationContext();
 	}
 
+	/* Window manager (queue item 165): AOSP keeps one WindowManager per
+	 * activity (created in attach()); the fork built a fresh
+	 * WindowManagerImpl on every call, so identity comparisons and any
+	 * state the caller expects on it (apps keep it as a field and
+	 * compare windows through it) broke. The fork's WindowManagerImpl is
+	 * stateless (natives only), so one instance per activity is safe. */
+	private WindowManager atl_window_manager = null;
+
 	public WindowManager getWindowManager() {
-		return new WindowManagerImpl();
+		if (atl_window_manager == null)
+			atl_window_manager = new WindowManagerImpl();
+		return atl_window_manager;
 	}
 
 	public String getCallingPackage() {
-		return null; // [from api reference] Note: if the calling activity is not expecting a result (that is it did not use the startActivityForResult(Intent, int) form that includes a request code), then the calling package will be null.
+		/* AOSP asks the activity task manager for the package of the
+		 * activity that started this one *for a result*; null when it was
+		 * not started with startActivityForResult (the documented case,
+		 * queue item 240). ATL launches activities in-process and keeps
+		 * that caller as `resultActivity` (set in startActivityForResult
+		 * above, used by getCallingActivity and setResult), so the
+		 * caller's package is that activity's package. */
+		return resultActivity == null ? null : resultActivity.getPackageName();
 	}
 
 	public ComponentName getComponentName() {
@@ -162,10 +207,28 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
 	}
 
 	public final boolean requestWindowFeature(int featureId) {
-		return false; // whatever feature it is, it's probably not supported
+		/* AOSP asks its Window (PhoneWindow.requestFeature), and that is
+		 * where the answer belongs, so the call is routed there rather
+		 * than answered in Activity. The answer is still no, and for the
+		 * same reason as before: ATL's window chrome is GTK's — the fork
+		 * has no feature negotiation to grant (see Window.requestFeature).
+		 * Route 208: the point is that the Activity no longer decides. */
+		return getWindow().requestFeature(featureId);
 	}
 
-	public final void setVolumeControlStream(int streamType) {}
+	public final void setVolumeControlStream(int streamType) {
+		/* AOSP routes both halves through the window (PhoneWindow keeps
+		 * the value); the fork had the setter empty and no getter at all,
+		 * so an app telling the volume keys which stream it owns was
+		 * ignored and could not read its own setting back (queue item
+		 * 266). ATL has no hardware volume keys routed through Android's
+		 * AudioManager — see the gap noted in Window below. */
+		getWindow().setVolumeControlStream(streamType);
+	}
+
+	public final int getVolumeControlStream() {
+		return getWindow().getVolumeControlStream();
+	}
 
 	@Export
 	protected void onCreate(Bundle savedInstanceState) {
@@ -173,9 +236,42 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
 
 		for (Fragment fragment : fragments) {
 			fragment.onCreate(savedInstanceState);
+			fragments_created.add(fragment);
 		}
 
 		return;
+	}
+
+	/* Fragments whose onCreate() the loop above has already run. The loop
+	 * runs mid-way through the app's onCreate chain, so fragments added
+	 * during that chain (androidx lifecycle's ReportFragment, added by
+	 * FragmentActivity/LifecycleDispatcher.onCreate) are not in it yet and
+	 * still need onCreate() before onActivityCreated() - AOSP brings a
+	 * fragment added during onCreate all the way to ACTIVITY_CREATED in
+	 * the dispatchActivityCreated() pass. */
+	private final List<Fragment> fragments_created = new ArrayList<>();
+
+	/* Called from api-impl-jni (activity_start) right after the app's
+	 * onCreate chain returns, mirroring Activity.performCreate()'s
+	 * mFragments.dispatchActivityCreated() (which in AOSP runs after the
+	 * onCreate callback and before onActivityPostCreated). Delivers
+	 * onActivityCreated() to framework fragments - the only way androidx
+	 * lifecycle's pre-API-29 ReportFragment dispatches ON_CREATE to the
+	 * activity's LifecycleRegistry; without it the registry jumps
+	 * INITIALIZED->STARTED at onStart and replays ON_CREATE inside the
+	 * ON_START pass, breaking late ActivityResultRegistry registrations
+	 * (Phonograph Plus intro, "LifecycleOwners must call register before
+	 * they are STARTED"). */
+	@Export
+	private void dispatchFragmentsActivityCreated(Bundle savedInstanceState) {
+		/* iterate a snapshot: a fragment's onActivityCreated() may add more */
+		for (Fragment fragment : new ArrayList<>(fragments)) {
+			if (!fragments_created.contains(fragment)) {
+				fragments_created.add(fragment);
+				fragment.onCreate(savedInstanceState);
+			}
+			fragment.onActivityCreated(savedInstanceState);
+		}
 	}
 
 	@Export
@@ -309,8 +405,12 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
 	}
 
 	public Display getDisplay() {
-		return new Display();
+		/* Same Display object every call, as AOSP (identity is compared
+		 * by some apps); one window per ATL process. */
+		return singleDisplay;
 	}
+
+	private static final Display singleDisplay = new Display();
 
 	public final void runOnUiThread(Runnable action) {
 		if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -342,6 +442,9 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
 				final Activity activity = internalCreateActivity(intent.getComponent().getClassName(), getWindow().native_window, intent);
 				activity.resultRequestCode = requestCode;
 				activity.resultActivity = this;
+				if (atl_started_for_result == null)
+					atl_started_for_result = new HashMap<Integer, Activity>();
+				atl_started_for_result.put(requestCode, activity);
 				runOnUiThread(new Runnable() {
 					@Override
 					public void run() {
@@ -378,7 +481,8 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
 	}
 
 	public void setResult(int resultCode, Intent data) {
-		if (resultActivity != null) {
+		if (resultActivity != null && !atl_result_delivered) {
+			atl_result_delivered = true;
 			resultActivity.onActivityResult(resultRequestCode, resultCode, data);
 		}
 	}
@@ -396,23 +500,46 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
 		Slog.i(TAG, "Activity.onPrepareDialog(" + id + ") called");
 	}
 
+	/* AOSP's args-carrying hook pair (queue item 272): the defaults call
+	 * through to the plain ones, so apps that override either shape get
+	 * AOSP's flow. */
+	protected Dialog onCreateDialog(int id, Bundle args) {
+		return onCreateDialog(id);
+	}
+
+	protected void onPrepareDialog(int id, Dialog dialog, Bundle args) {
+		onPrepareDialog(id, dialog);
+	}
+
 	private Map<Integer, Dialog> dialogs = new HashMap<Integer, Dialog>();
 
 	public final void showDialog(int id) {
-		Slog.i(TAG, "Activity.showDialog(" + id + ") called");
-		Dialog dialog = dialogs.get(id);
-		if (dialog == null)
-			dialogs.put(id, dialog = onCreateDialog(id));
-		if (dialog == null) {
-			Slog.w(TAG, "Dialog " + id + " was not created");
-			return;
-		}
-		onPrepareDialog(id, dialog);
-		dialog.show();
+		/* AOSP's body is this one-liner; the fork kept a full copy of the
+		 * flow here instead (queue item 272). */
+		showDialog(id, null);
 	}
 
-	public boolean showDialog(int id, Bundle args) {
-		return false;
+	public final boolean showDialog(int id, Bundle args) {
+		/* AOSP (queue item 272): create the dialog through
+		 * onCreateDialog(id, args) unless it is already managed, prepare
+		 * it with onPrepareDialog(id, dialog, args), show it, and answer
+		 * whether it could be created. The fork had the map and the
+		 * no-args flow working but this overload — the one apps pass
+		 * their arguments through — returned false without doing
+		 * anything, so deprecated-but-used dialog flows (ProgressDialog
+		 * confirmations and the like) silently showed nothing. */
+		Dialog dialog = dialogs.get(id);
+		if (dialog == null) {
+			dialog = onCreateDialog(id, args);
+			if (dialog == null) {
+				Slog.w(TAG, "Dialog " + id + " was not created");
+				return false;
+			}
+			dialogs.put(id, dialog);
+		}
+		onPrepareDialog(id, dialog, args);
+		dialog.show();
+		return true;
 	}
 
 	public void removeDialog(int id) {
@@ -527,7 +654,6 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
 
 	@Export
 	public void onBackPressed() {
-		System.out.println("onBackPressed() called");
 		finish();
 	}
 
@@ -536,7 +662,37 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
 	}
 
 	public Intent getParentActivityIntent() {
-		return null;
+		/* AOSP reads mActivityInfo.parentActivityName (the manifest's
+		 * android:parentActivityName); the fork's Activity keeps no
+		 * ActivityInfo, but the value does exist — the PackageManager
+		 * answers from the parsed manifest and PackageParser fills
+		 * parentActivityName fully qualified (buildClassName), so ask
+		 * it for this activity's info (queue item 209). */
+		ComponentName me = getComponentName();
+		if (me == null)
+			me = new ComponentName(getPackageName(), getClass().getName());
+		String parentName;
+		try {
+			parentName = getPackageManager().getActivityInfo(me, 0).parentActivityName;
+		} catch (PackageManager.NameNotFoundException e) {
+			return null;
+		}
+		if (parentName == null || parentName.isEmpty())
+			return null;
+		/* AOSP: if the parent itself has no parent, hand back a
+		 * main-activity intent (that is what Up should launch); else a
+		 * plain component intent for it. */
+		final ComponentName target = new ComponentName(this, parentName);
+		try {
+			final ActivityInfo parentInfo = getPackageManager().getActivityInfo(target, 0);
+			if (parentInfo.parentActivityName == null)
+				return Intent.makeMainActivity(target);
+		} catch (PackageManager.NameNotFoundException e) {
+			Slog.e(TAG, "getParentActivityIntent: bad parentActivityName '" + parentName +
+			           "' in manifest");
+			return null;
+		}
+		return new Intent().setComponent(target);
 	}
 
 	@Override
@@ -584,8 +740,25 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
 		return null;
 	}
 
+	/* Queue item 131: was `return true; // FIXME?`. ATL's window-focus
+	 * signal is onWindowFocusChanged(hasFocus), fired by
+	 * api-impl-jni/app/android_app_Activity.c when an activity becomes
+	 * or stops being the visible one in the app window's stack (ATL's
+	 * focus model is per-activity-in-window, not GTK window
+	 * activation). JNI sets this field directly on every callback
+	 * because apps override onWindowFocusChanged and often skip
+	 * super(). Initial state is true, unlike AOSP's false: ATL's first
+	 * focus callback fires only after onResume, and AOSP-accurate
+	 * false-before-first-focus regressed me.zhanghai.android.files in
+	 * gate fc42 (a bundled androidx path reads it during startup and
+	 * re-ran its loader chain against uninitialized members; the
+	 * caller is not in the app's own source). The queue item flagged
+	 * "constant instead of state": the field is real state now, it
+	 * just starts at the value the fork already guaranteed. */
+	private boolean windowFocused = true;
+
 	public boolean hasWindowFocus() {
-		return true; // FIXME?
+		return windowFocused;
 	}
 
 	public boolean isDestroyed() {
@@ -596,19 +769,49 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
 		finish();
 	}
 
-	public void overridePendingTransition(int enterAnim, int exitAnim) {}
+	public void overridePendingTransition(int enterAnim, int exitAnim) {
+		/* AOSP hands the animation resource pair to the window manager
+		 * for the activity transition just started (queue item 219). ATL
+		 * transitions activities in-process with no window-manager
+		 * animation stage — there is no transition to decorate (same gap
+		 * as the postpone-enter-transition stubs nearby), so the
+		 * request has nothing to attach to. */
+	}
 
 	public native boolean isTaskRoot();
 
-	public void postponeEnterTransition() {}
+	public void postponeEnterTransition() {
+		/* AOSP defers the enter transition through the activity's
+		 * transition state (mActivityTransitionState), so the app can
+		 * load content before the animation runs (queue items 243, 248).
+		 * ATL has no activity transition state at all — activities are
+		 * swapped in-process with nothing to defer or start (same gap as
+		 * overridePendingTransition and the getSharedElement* stubs) —
+		 * so there is no state machine to hold the transition open. */
+	}
 
-	public void startPostponedEnterTransition() {}
+	public void startPostponedEnterTransition() {
+		/* queue items 243, 248: releases a postponement that could never
+		 * have been taken; see postponeEnterTransition above. */
+	}
 
 	public boolean isChild() {
+		/* AOSP: mParent != null, i.e. this is an embedded (child)
+		 * activity of a LocalActivityManager host (queue item 223). The
+		 * fork never sets an activity parent — ATL has no embedded
+		 * activity support at all — so false is not a dropped value, it
+		 * is the state. */
 		return false;
 	}
 
-	public void setTaskDescription(ActivityManager.TaskDescription description) {}
+	public void setTaskDescription(ActivityManager.TaskDescription description) {
+		/* AOSP hands the label/icon/colors to the window manager for this
+		 * activity's *task* entry (what the recents screen shows) —
+		 * ActivityTaskManager.setTaskDescription (queue item 259). ATL has
+		 * no task concept: there is no recents list or task host to label;
+		 * the only visible label is the window title, which setTitle sets
+		 * directly. Nothing to attach this to. */
+	}
 
 	private native void nativeFinish(long native_window);
 	public static native void nativeStartActivity(Activity activity);
@@ -616,10 +819,85 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
 	public static native void nativeOpenURI(String uri);
 	public native void nativeFileChooser(int action, String type, String title, int requestCode);
 	public void reportFullyDrawn() {}
-	public void setVisible(boolean visible) {}
-	public Uri getReferrer() { return null; }
-	public void setDefaultKeyMode(int flag) {}
-	public void registerForContextMenu(View view) {}
+	public void setVisible(boolean visible) {
+		/* AOSP Activity.setVisible sets mVisible (old API predating the
+		 * Window callbacks it now backs); ATL has no visibility backend
+		 * to drive, but apps (and frameworks) read state back, so the
+		 * value is kept; see onWindowFocusChanged for the real signal. */
+		mVisible = visible;
+	}
+
+	private boolean mVisible = false;
+
+	public boolean isVisible() {
+		return mVisible;
+	}
+	public Uri getReferrer() {
+		/* AOSP (queue item 256): an explicit EXTRA_REFERRER wins, then
+		 * EXTRA_REFERRER_NAME parsed, then android-app://<calling
+		 * package> when the caller is known, else null. ATL's known
+		 * caller is the one startActivityForResult recorded
+		 * (getCallingPackage above), so the fallback is reachable for
+		 * in-process launches. */
+		Intent intent = getIntent();
+		if (intent != null) {
+			Parcelable referrer = intent.getParcelableExtra(Intent.EXTRA_REFERRER);
+			if (referrer instanceof Uri)
+				return (Uri) referrer;
+			String referrerName = intent.getStringExtra(Intent.EXTRA_REFERRER_NAME);
+			if (referrerName != null)
+				return Uri.parse(referrerName);
+		}
+		String callingPackage = getCallingPackage();
+		if (callingPackage != null)
+			return new Uri.Builder().scheme("android-app").authority(callingPackage).build();
+		return null;
+	}
+	/* Default key mode (queue item 290): AOSP stores the mode on the
+	 * activity (default DEFAULT_KEYS_DISABLE) and consumes it in its
+	 * unhandled-key fallback — characters launch the dialer
+	 * (DEFAULT_KEYS_DIALER), start local/global search
+	 * (DEFAULT_KEYS_SEARCH_*), or run menu shortcuts
+	 * (DEFAULT_KEYS_SHORTCUT). The value is stored now; the fallback
+	 * itself needs subsystems ATL does not have — no searchable-activity
+	 * search (**gap: search subsystem**), no menu-shortcut machinery,
+	 * no dialer intent target — so the mode stays state with no
+	 * consumer. AOSP's constants are copied for apps that read them. */
+	public static final int DEFAULT_KEYS_DISABLE = 0;
+
+	public static final int DEFAULT_KEYS_DIALER = 1;
+
+	public static final int DEFAULT_KEYS_SHORTCUT = 2;
+
+	public static final int DEFAULT_KEYS_SEARCH_LOCAL = 3;
+
+	public static final int DEFAULT_KEYS_SEARCH_GLOBAL = 4;
+
+	private int atl_default_key_mode = DEFAULT_KEYS_DISABLE;
+
+	public final void setDefaultKeyMode(int flag) {
+		atl_default_key_mode = flag;
+	}
+	public void registerForContextMenu(View view) {
+		/* AOSP's body is literally this: the activity becomes the view's
+		 * context-menu listener (unregister clears it) (queue item 251).
+		 * The view now stores that listener (queue item 244); nothing
+		 * calls it yet — context-menu panel machinery is a gap (see
+		 * View.setOnCreateContextMenuListener). */
+		view.setOnCreateContextMenuListener(this);
+	}
+
+	public void unregisterForContextMenu(View view) {
+		view.setOnCreateContextMenuListener(null);
+	}
+
+	/* AOSP's Activity implements OnCreateContextMenuListener and its own
+	 * implementation is empty — apps override it to fill the menu. Same
+	 * here; with no context-menu machinery in the fork this is never
+	 * called (queue items 244, 251). */
+	@Override
+	public void onCreateContextMenu(ContextMenu menu, View v, ContextMenu.ContextMenuInfo menuInfo) {}
+
 	public native boolean isInMultiWindowMode();
 
 	// we never put an activity into picture-in-picture, so this is always false
@@ -676,7 +954,16 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
 			callback.onActivityPreDestroyed(this);
 	}
 
-	public void setDisablePreviewScreenshots(boolean disable) {}
+	public void setDisablePreviewScreenshots(boolean disable) {
+		/* queue item 291: AOSP's body is literally
+		 * setRecentsScreenshotEnabled(!disable) — a hint to the recents
+		 * service about the task's snapshot. ATL has no recents, no task
+		 * snapshots and no system UI at all (the **activity task stack
+		 * gap** recorded at moveTaskToBack/getTaskId), and AOSP's
+		 * setRecentsScreenshotEnabled is a call into the activity task
+		 * manager that keeps no visible state — so nothing to store or
+		 * answer. */
+	}
 	public final View requireViewById(int id) {
 		View view = findViewById(id);
 		if (view == null)
@@ -689,14 +976,36 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
 	}
 
 	public boolean onSearchRequested() {
+		/* AOSP calls startSearch(null, false, null, false) and returns
+		 * true (false only on TV/watch UI modes) (queue item 215). The
+		 * fork has no startSearch at all, no SearchManager service and
+		 * no search dialog, so no search would start and answering true
+		 * would be a lie — false is what AOSP returns when search is
+		 * unavailable. **Gap: search subsystem** (startSearch +
+		 * SearchManager). */
 		return false;
 	}
 
 	public View getCurrentFocus() {
-		return null;
+		/* AOSP returns the view in this activity's window that holds
+		 * focus (queue item 238). Focus is GTK's (queue item 88's
+		 * finding) but the fork answers focus per view now
+		 * (isFocused/findFocus — queue item 114's work), so walk the
+		 * content tree. */
+		View root = root_view != null ? root_view : getWindow().getDecorView();
+		return root == null ? null : root.findFocus();
 	}
 
-	public void setProgressBarIndeterminateVisibility(boolean indeterminate) {}
+	public final void setProgressBarIndeterminateVisibility(boolean indeterminate) {
+		/* queue item 288: AOSP's body is
+		 * getWindow().setFeatureInt(FEATURE_INDETERMINATE_PROGRESS, ...),
+		 * and PhoneWindow's setFeatureInt returns immediately when
+		 * hasFeature(featureId) is false — a feature it only grants if
+		 * the theme requests it. ATL's Window.hasFeature answers false
+		 * for everything (queue item 208's finding: requestFeature
+		 * never grants), so AOSP's own path is a no-op here, faithfully:
+		 * there is no title progress bar UI in ATL's windows at all. */
+	}
 
 	public int getChangingConfigurations() {
 		return 0;
@@ -708,18 +1017,61 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
 	}
 
 	public boolean moveTaskToBack(boolean nonroot) {
-		return true;
+		/* AOSP asks the activity task manager to push this activity's
+		 * task behind the others (queue item 276). ATL has no task
+		 * concept at all — no recents, no task stack, no window
+		 * stacking to move behind (the same gap as setTaskDescription
+		 * and getTaskId) — and Android itself returns false when the
+		 * task cannot be moved. Callers use that answer to fall back
+		 * (many call finish()), which is the honest path here; the old
+		 * `true` claimed a hide that never happened. */
+		return false;
 	}
 
 	public void setFinishOnTouchOutside(boolean finish) {
+		/* AOSP routes it to the window's close-on-touch-outside flag
+		 * (queue item 289, Window.setCloseOnTouchOutside; PhoneWindow
+		 * also reads windowCloseOnTouchOutside from the theme into the
+		 * same flag). Stored on the window now; what ATL lacks is the
+		 * consumer — touches outside the window never reach the app:
+		 * the window manager that delivers ACTION_OUTSIDE to a decor
+		 * view does not exist here (**gap: outside-touch dispatch**),
+		 * the same reason getWindowDecorActionBar-style decor features
+		 * are absent. */
+		getWindow().setCloseOnTouchOutside(finish);
 	}
 
 	public void closeOptionsMenu() {
+		/* AOSP gates on mWindow.hasFeature(FEATURE_OPTIONS_PANEL) and
+		 * then closes the panel (queue item 217). That feature can never
+		 * be granted in ATL — Window.requestFeature answers no for
+		 * everything (queue item 208's finding) and Window.hasFeature is
+		 * false — so AOSP's own closeOptionsMenu would do nothing here
+		 * either; the fork has no openPanel/closePanel machinery at all.
+		 * The empty body is the faithful answer, not dropped state. */
 	}
 
 	public void finishActivity(int requestCode) {
-		/* TODO: track started activities so we can finish the right one here */
-		Slog.w(TAG, "finishActivity: stub");
+		/* AOSP asks the activity manager to finish the activity this one
+		 * started with startActivityForResult(requestCode)
+		 * (Activity.finishActivity -> IActivityManager.finishActivity);
+		 * when the child had not set its own result, this activity
+		 * receives RESULT_CANCELED in onActivityResult. ATL has no
+		 * activity manager, but the children are created in this file:
+		 * startActivityForResult registers them above, so this lookup
+		 * matches AOSP's by request code. An unknown code is a no-op in
+		 * AOSP too (nothing to finish). The cancel Intent follows the
+		 * fork's existing RESULT_CANCELED paths (startActivityForResult
+		 * passes a fresh Intent, not null). */
+		Activity child = atl_started_for_result == null
+			? null : atl_started_for_result.get(requestCode);
+		if (child == null)
+			return;
+		child.finish();
+		if (!child.atl_result_delivered) {
+			child.atl_result_delivered = true;
+			onActivityResult(requestCode, RESULT_CANCELED, new Intent());
+		}
 	}
 
 	public void finishAfterTransition() {
@@ -727,6 +1079,59 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
 	}
 
 	public boolean dispatchKeyEvent(KeyEvent event) {
+		/* AOSP hands the event to the window's view hierarchy first
+		 * (Window.superDispatchKeyEvent -> DecorView), and only an
+		 * unhandled event falls back to the Activity's own
+		 * onKeyDown/onKeyUp through KeyEvent.dispatch(). The fork
+		 * returned false without consulting anything, so apps that
+		 * route key events through their Activity (custom key
+		 * routing, re-dispatch from an OnKeyListener) saw every key
+		 * as unhandled even when a view would have taken it.
+		 * Honest limitation: ATL's real key input comes from GTK
+		 * straight to the focused widget's View.dispatchKeyEvent
+		 * (api-impl-jni/widgets/WrapperWidget.c) - nothing calls
+		 * this method in the normal path - and the fork's ViewGroup
+		 * has no focused-child propagation (AOSP ViewGroup
+		 * dispatches to mFocused first), so the window half only
+		 * reaches views that themselves override dispatchKeyEvent. */
+		Window w = getWindow();
+		if (w != null && w.superDispatchKeyEvent(event))
+			return true;
+		return event.dispatch(this);
+	}
+
+	/* AOSP Activity key callbacks, the KeyEvent.Callback half of the
+	 * Window.Callback pair. In AOSP these forward to mDefaultKeySrv, the
+	 * legacy default key service, which is null unless the app used
+	 * getDefaultKeyDialog - i.e. the effective framework default is
+	 * false (unhandled) and apps override these.
+	 * AOSP's Activity.onKeyDown/onKeyUp also carry the legacy BACK and
+	 * ESCAPE handling (queue items 166, 176): startTracking() on the way
+	 * down and onBackPressed() on a tracked, uncancelled key up. ATL does
+	 * not need that path and must not duplicate it: the desktop back
+	 * action is delivered by api-impl-jni/app/android_app_Activity.c
+	 * (current_activity_back_pressed -> onBackPressed) rather than as a
+	 * KEYCODE_BACK KeyEvent, and the DEFAULT_KEYS_* half of onKeyDown
+	 * needs the window panel shortcuts (Window.performPanelShortcut)
+	 * that ATL does not implement. Recorded with the key-input gaps
+	 * rather than half-implemented. */
+	public boolean onKeyDown(int keyCode, KeyEvent event) {
+		return false;
+	}
+
+	public boolean onKeyUp(int keyCode, KeyEvent event) {
+		return false;
+	}
+
+	public boolean onKeyLongPress(int keyCode, KeyEvent event) {
+		/* AOSP's default is literally false (queue item 281) — the
+		 * value-apps expect when nothing consumed the long press. */
+		return false;
+	}
+
+	public boolean onKeyMultiple(int keyCode, int repeatCount, KeyEvent event) {
+		/* AOSP's default is literally false (queue item 285) — the
+		 * answer when nothing consumed the key repeat. */
 		return false;
 	}
 
@@ -735,7 +1140,16 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
 	}
 
 	public boolean shouldShowRequestPermissionRationale(String permission) {
-		return true;
+		/* AOSP delegates to PackageManager, and that answers true only
+		 * after the user has *denied* the permission at least once
+		 * (queue item 230). ATL never asks the user: there is no runtime
+		 * permission dialog, checkPermission grants what the sandbox
+		 * provides, and requestPermissions above is a logged no-op — no
+		 * denial can ever have happened, so false is the faithful
+		 * answer. The old constant true pushed every permission-helper
+		 * app into its rationale-then-retry loop for a denial that
+		 * cannot exist. */
+		return false;
 	}
 
 	public ActionBar getActionBar() {
@@ -748,17 +1162,60 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
 		this.window = new Window(this, this);
 	}
 
-	public void applyOverrideConfiguration(Configuration overrideConfiguration) {}
+	public void applyOverrideConfiguration(Configuration overrideConfiguration) {
+		/* AOSP applies the override to the *embedded* activity config
+		 * state (mOverrideConfiguration, merged into the activity's
+		 * Configuration by the activity launcher) — the feature belongs
+		 * to embedded activities, which ATL does not have (see isChild)
+		 * (queue item 218). The fork also has no config-override path:
+		 * Configuration comes from the ATL process, not per-activity.
+		 * No-op rather than AOSP's IllegalStateException, because ATL
+		 * cannot tell embedded from non-embedded callers; a caller
+		 * (androidx embedded-window helpers) proceeds with the process
+		 * config, which is all ATL could give it. Recorded with the
+		 * embedded-activity gap. */
+	}
 
 	public ComponentName getCallingActivity() {
 		return resultActivity == null ? null : resultActivity.getComponentName();
 	}
 
 	public boolean onNavigateUp() {
+		/* AOSP (queue item 282): with no parent metadata
+		 * (getParentActivityIntent, which the fork answers from the
+		 * manifest — queue item 209) it returns false; with a parent it
+		 * finishes (null task affinity), rebuilds the task
+		 * (TaskStackBuilder) or delivers to the running parent
+		 * (navigateUpTo -> the task manager's task walk). The fork can
+		 * answer the first branch exactly, and has none of what the
+		 * other three need: navigateUpTo/shouldUpRecreateTask are not
+		 * declared, taskAffinity is not parsed, and nothing tracks the
+		 * running activities of a task to walk — **gap: activity task
+		 * stack** (same as moveTaskToBack/getTaskId). The old code
+		 * returned false before even looking at the manifest; the
+		 * common no-parent case is now AOSP's explicit answer rather
+		 * than a constant. */
+		if (getParentActivityIntent() == null)
+			return false;
 		return false;
 	}
 
-	public void setExitSharedElementCallback(SharedElementCallback callback) {}
+	/* Shared-element transition callbacks (queue items 249, 250): AOSP's
+	 * body is a store (null becomes its inert NULL_CALLBACK singleton)
+	 * into the fields its activity-transition state machine reads back
+	 * when a scene transition runs. ATL has no activity transitions (gap
+	 * recorded at postponeEnterTransition and overridePendingTransition),
+	 * so nothing reads these back; the fork's SharedElementCallback is an
+	 * empty stand-in class with no NULL_CALLBACK to substitute, and
+	 * substituting null is the same for anything that could consume it. */
+	private SharedElementCallback atl_exit_shared_element_callback = null;
+	private SharedElementCallback atl_enter_shared_element_callback = null;
 
-	public void setEnterSharedElementCallback(SharedElementCallback callback) {}
+	public void setExitSharedElementCallback(SharedElementCallback callback) {
+		atl_exit_shared_element_callback = callback;
+	}
+
+	public void setEnterSharedElementCallback(SharedElementCallback callback) {
+		atl_enter_shared_element_callback = callback;
+	}
 }

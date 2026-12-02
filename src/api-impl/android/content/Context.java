@@ -81,6 +81,7 @@ public abstract class Context {
 	private final static String TAG = "Context";
 
 	public static final int MODE_PRIVATE = 0;
+	public static final int MODE_APPEND = 2;
 	public static final String ACCOUNT_SERVICE = "account";
 	public static final String ACTIVITY_SERVICE = "activity";
 	public static final String AUDIO_SERVICE = "audio";
@@ -172,8 +173,15 @@ public abstract class Context {
 		return ATLLoadedApp.getPrimaryApplication().getApplication();
 	}
 
+	private ContentResolver mContentResolver;
+
 	public ContentResolver getContentResolver() {
-		return new ContentResolver();
+		/* AOSP ContextImpl caches one resolver per context; apps may
+		 * register observers on it and expect to get the same object
+		 * back from the same context. */
+		if (mContentResolver == null)
+			mContentResolver = new ContentResolver();
+		return mContentResolver;
 	}
 
 	public abstract Object getSystemService(String name);
@@ -406,7 +414,16 @@ public abstract class Context {
 	public FileOutputStream openFileOutput(String name, int mode) throws java.io.FileNotFoundException {
 		if (Log.isLoggable(TAG, Log.VERBOSE))
 			Slog.v(TAG, "openFileOutput called for: '" + name + "'");
-		return new FileOutputStream(android.os.Environment.getExternalStorageDirectory().getPath() + "/files/" + name);
+		/* AOSP files into getFilesDir() - the same dir openFileInput reads,
+		 * which this used to miss by writing under the external storage
+		 * dir - and MODE_APPEND opens in append mode. */
+		File file = makeFilename(getFilesDir(), name);
+		return new FileOutputStream(file, (mode & MODE_APPEND) != 0);
+	}
+
+	public boolean deleteFile(String name) {
+		/* AOSP ContextImpl: delete from the same private files dir. */
+		return getFileStreamPath(name).delete();
 	}
 
 	public int checkCallingOrSelfPermission(String permission) {
@@ -417,6 +434,28 @@ public abstract class Context {
 		return checkCallingOrSelfPermission(permission);
 	}
 
+	/* Component callbacks (queue items 198, 199): registering does nothing
+	 * here because there is nothing to dispatch to. AOSP's ContextImpl
+	 * keeps the list and the system calls onConfigurationChanged /
+	 * onLowMemory / onTrimMemory on it; in the fork the interface itself
+	 * is empty (`public interface ComponentCallbacks {}` - no
+	 * onConfigurationChanged, no onLowMemory), no Context keeps a
+	 * registration list, and no configuration or memory pressure source
+	 * exists in ATL to call either. **Gap: ComponentCallbacks contract**
+	 * (declare the three methods and dispatch them from whatever
+	 * configuration-change path ATL grows). Until then the empty
+	 * register/unregister are honest no-ops: a caller gets the AOSP
+	 * behaviour it would get from a process that never reconfigures. */
+	/* Component callbacks (queue items 198, 199): registration does nothing
+	 * because there is nothing to dispatch to. AOSP's ContextImpl keeps the
+	 * list and the system calls onConfigurationChanged/onLowMemory/
+	 * onTrimMemory on it; here the interface itself is empty
+	 * (`public interface ComponentCallbacks {}` — no methods), no Context
+	 * holds a registration list, and ATL has no reconfiguration or memory
+	 * pressure source to call. **Gap: ComponentCallbacks contract** — the
+	 * three methods and a dispatch from whatever configuration-change path
+	 * ATL grows. Until then these are honest no-ops, matching what a
+	 * process that never reconfigures would do. */
 	public void registerComponentCallbacks(ComponentCallbacks callbacks) {}
 
 	public void unregisterComponentCallbacks(ComponentCallbacks callbacks) {}
@@ -519,6 +558,16 @@ public abstract class Context {
 
 	public abstract boolean stopService(Intent intent);
 
+	/* Service binding (queue item 227): bindService (abstract here,
+	 * ContextImpl implements it) really instantiates the service and
+	 * calls onServiceConnected, but **no registration is kept** —
+	 * nothing maps a ServiceConnection back to the bound service — so
+	 * unbindService cannot do the disconnect it promises. **Gap:
+	 * ServiceConnection tracking** (a bind registry, unbind releasing
+	 * it, onServiceDisconnected only on crash as AOSP has it). For now
+	 * the empty body leaves the service running (startService semantics
+	 * stay correct; stopService handles the instance) and re-binding
+	 * re-delivers onServiceConnected. */
 	public void unbindService(ServiceConnection serviceConnection) {}
 
 	public void unregisterReceiver(BroadcastReceiver receiver) {
@@ -532,9 +581,19 @@ public abstract class Context {
 
 	public abstract Context createPackageContext(String packageName, int flags);
 
-	public void grantUriPermission(String dummy, Uri dummy2, int dummy3) {
-		System.out.println("grantUriPermission(" + dummy + ", " + dummy2 + ", " + dummy3 + ") called");
-	}
+	/* URI permissions (queue item 262): AOSP records a grant in the
+	 * system's UriPermissionsManager so *another package* can read the
+	 * URI through the ContentProvider path. ATL runs one app per process
+	 * and its ContentResolver does not check URI permissions at all (no
+	 * cross-provider access control exists here — the same reason
+	 * checkPermission grants sandbox-wide), so there is nothing a grant
+	 * could unlock and nothing a revoke could take away. **Gap: URI
+	 * permission enforcement** — until provider access is checked,
+	 * recording grants would be bookkeeping with no effect. Not logged on
+	 * every call either: these fire constantly in provider-heavy apps. */
+	public void grantUriPermission(String toPackage, Uri uri, int modeFlags) {}
+
+	public void revokeUriPermission(Uri uri, int modeFlags) {}
 
 	public static final int MODE_ENABLE_WRITE_AHEAD_LOGGING = 0x0008;
 	public static final int MODE_NO_LOCALIZED_COLLATORS = 0x0010;
@@ -563,7 +622,24 @@ public abstract class Context {
 	public abstract Context createConfigurationContext(Configuration configuration);
 
 	public void sendOrderedBroadcast(Intent intent, String receiverPermission, BroadcastReceiver resultReceiver, Handler handler, int flags, String extra, Bundle options) {
-		System.out.println("sendOrderedBroadcast(" + intent + ", " + receiverPermission + ", " + resultReceiver + ", " + handler + ", " + flags + ", " + extra + ", " + options + ") called");
+		/* AOSP queues the broadcast to every matching receiver in
+		 * priority order and then hands the final result to
+		 * resultReceiver, which receives it even when it matches no
+		 * filter (queue item 270). The fork printed the call and
+		 * delivered nothing, so an app using the ordered form — the
+		 * usual "send a broadcast and get the result back" pattern —
+		 * never reached its own receivers at all. ATL delivers
+		 * in-process broadcasts synchronously through sendBroadcast;
+		 * the ordering, the result plumbing (ordered-intent
+		 * resultCode/nextReceiver), the receiverPermission check, the
+		 * `handler` scheduler and `extra` result data are all **gap:
+		 * ordered broadcast plumbing in ATL** and stay unimplemented.
+		 * What is fixed: the broadcast really goes out, and
+		 * resultReceiver now gets AOSP's guaranteed final delivery.
+		 * (No print either — the old one fired on every call.) */
+		sendBroadcast(intent);
+		if (resultReceiver != null)
+			resultReceiver.onReceive(this, intent);
 	}
 
 	public abstract Context createDisplayContext(Display display);
@@ -573,18 +649,33 @@ public abstract class Context {
 	}
 
 	public String[] fileList() {
-		return new String[0];
-	}
-
-	public void revokeUriPermission(Uri uri, int mode) {
-		System.out.println("revokeUriPermission(" + uri + ", " + mode + ") called");
+		/* AOSP ContextImpl: list the app's private files dir; empty when it
+		 * does not exist. (Was hardcoded to empty, so append+read
+		 * round-trips and "does my file exist" checks saw nothing.) */
+		File dir = getFilesDir();
+		if (dir == null)
+			return new String[0];
+		String[] list = dir.list();
+		return list != null ? list : new String[0];
 	}
 
 	public String getAttributionTag() {
+		/* AOSP's Context default is literally null (queue item 261) — a
+		 * non-null tag only comes from a context created with
+		 * ContextParams/CreateContextParams or the manifest's <attribution>,
+		 * none of which exist in ATL (no context-creation params API). So
+		 * null is the answer AOSP itself gives here, not dropped state. */
 		return null;
 	}
 	public abstract boolean isDeviceProtectedStorage();
 
+	/* Wallpaper (queue item 279, deprecated in AOSP in favour of
+	 * WallpaperManager): AOSP's ContextImpl asks the wallpaper service —
+	 * the static wallpaper bytes, else a live wallpaper's drawable
+	 * through its service — and returns null when there is no wallpaper
+	 * data and no wallpaper component to talk to. ATL has no wallpaper
+	 * host at all, which is exactly that null case: null is AOSP's own
+	 * answer here, not a dropped drawable. */
 	public Drawable getWallpaper() {
 		return null;
 	}
