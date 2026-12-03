@@ -83,6 +83,10 @@ public interface MenuItem {
 
 	public boolean expandActionView();
 
+	/* AOSP API 14 counterpart of expandActionView(): returns true if the
+	 * action view was collapsed, false if this item has no action view. */
+	public boolean collapseActionView();
+
 	public boolean isActionViewExpanded();
 
 	public MenuItem setIntent(Intent intent);

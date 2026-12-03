@@ -678,6 +678,16 @@ public class PopupMenu {
 		}
 
 		@Override
+		public boolean collapseActionView() {
+			/* AOSP's mirror of the expandActionView() answer above (queue
+			 * item 343's reasoning): nothing ever expanded an action view
+			 * on a popup item (expand returns false, isActionViewExpanded
+			 * is false), so there is nothing to collapse and AOSP's
+			 * ActionMenuItem returns false here too. */
+			return false;
+		}
+
+		@Override
 		public MenuItem setIntent(Intent intent) {
 			this.intent = intent;
 			return this;

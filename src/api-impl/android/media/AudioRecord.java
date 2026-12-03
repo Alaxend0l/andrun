@@ -68,6 +68,7 @@ public class AudioRecord {
 
 		private int audioSource;
 		private AudioFormat audioFormat;
+		private int bufferSizeInBytes;
 
 		public Builder setAudioSource(int audioSource) {
 			this.audioSource = audioSource;
@@ -79,8 +80,20 @@ public class AudioRecord {
 			return this;
 		}
 
+		public Builder setBufferSizeInBytes(int bufferSizeInBytes) {
+			/* AOSP (deprecated at API 26 but still callable): stores the
+			 * requested buffer; build() rounds it to frames. ATL's build
+			 * below already fixes the buffer at 32768 — honour a
+			 * caller's larger request instead of dropping the setter
+			 * (billthefarmer tuner calls it at Tuner.java:1241 and died
+			 * with NoSuchMethodError on the audio thread). */
+			this.bufferSizeInBytes = bufferSizeInBytes;
+			return this;
+		}
+
 		public AudioRecord build() {
-			return new AudioRecord(audioSource, audioFormat.sampleRate, audioFormat.channelMask, audioFormat.encoding, 32768);
+			int buffer = bufferSizeInBytes > 32768 ? bufferSizeInBytes : 32768;
+			return new AudioRecord(audioSource, audioFormat.sampleRate, audioFormat.channelMask, audioFormat.encoding, buffer);
 		}
 	}
 }
