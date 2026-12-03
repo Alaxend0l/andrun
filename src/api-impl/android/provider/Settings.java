@@ -107,6 +107,20 @@ public class Settings {
 			return Uri.withAppendedPath(CONTENT_URI, name);
 		}
 
+		public static String getString(ContentResolver content_resolver, String key) {
+			switch (key) {
+				case "android_id":
+					return "_totally_an_androidID"; // same value as Settings$Secure
+				case "notification_sound":
+					return DEFAULT_NOTIFICATION_URI.toString();
+				case "ringtone":
+					return DEFAULT_RINGTONE_URI.toString();
+				default:
+					Slog.w(TAG, "!!!! getString: unknown key: >" + key + "<");
+					return null; // AOSP NameValueTable.getString returns null for unset keys
+			}
+		}
+
 		protected static Integer getIntOrNull(ContentResolver cr, String key) {
 			switch (key) {
 				case "accelerometer_rotation":
