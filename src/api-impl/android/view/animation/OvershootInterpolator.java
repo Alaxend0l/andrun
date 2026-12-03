@@ -2,7 +2,7 @@ package android.view.animation;
 
 import android.animation.TimeInterpolator;
 
-public class OvershootInterpolator implements TimeInterpolator {
+public class OvershootInterpolator extends BaseInterpolator {
 
 	private float overshoot;
 

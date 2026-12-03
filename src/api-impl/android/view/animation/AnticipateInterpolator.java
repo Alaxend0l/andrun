@@ -1,6 +1,22 @@
 package android.view.animation;
 
-public class AnticipateInterpolator {
+/* AOSP AnticipateInterpolator: pulls back slightly before accelerating
+ * into the target: factor = 1 + tension; t*t*((factor+1)*t - factor). */
+public class AnticipateInterpolator extends BaseInterpolator {
 
-	public AnticipateInterpolator(float tension) {}
+	private final float mTension;
+
+	public AnticipateInterpolator() {
+		mTension = 2.0f;
+	}
+
+	public AnticipateInterpolator(float tension) {
+		mTension = tension;
+	}
+
+	@Override
+	public float getInterpolation(float input) {
+		final float factor = mTension + 1.0f;
+		return input * input * (factor * input - mTension);
+	}
 }
