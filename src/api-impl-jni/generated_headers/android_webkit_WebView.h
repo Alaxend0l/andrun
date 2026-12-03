@@ -357,6 +357,46 @@ JNIEXPORT void JNICALL Java_android_webkit_WebView_native_1onPause
 JNIEXPORT void JNICALL Java_android_webkit_WebView_native_1onResume
   (JNIEnv *, jobject, jlong);
 
+/*
+ * Class:     android_webkit_WebView
+ * Method:    native_clearHistory
+ * Signature: (J)V
+ */
+JNIEXPORT void JNICALL Java_android_webkit_WebView_native_1clearHistory
+  (JNIEnv *, jobject, jlong);
+
+/*
+ * Class:     android_webkit_WebView
+ * Method:    native_canGoBack
+ * Signature: (J)Z
+ */
+JNIEXPORT jboolean JNICALL Java_android_webkit_WebView_native_1canGoBack
+  (JNIEnv *, jobject, jlong);
+
+/*
+ * Class:     android_webkit_WebView
+ * Method:    native_canGoForward
+ * Signature: (J)Z
+ */
+JNIEXPORT jboolean JNICALL Java_android_webkit_WebView_native_1canGoForward
+  (JNIEnv *, jobject, jlong);
+
+/*
+ * Class:     android_webkit_WebView
+ * Method:    native_goBack
+ * Signature: (J)V
+ */
+JNIEXPORT void JNICALL Java_android_webkit_WebView_native_1goBack
+  (JNIEnv *, jobject, jlong);
+
+/*
+ * Class:     android_webkit_WebView
+ * Method:    native_goForward
+ * Signature: (J)V
+ */
+JNIEXPORT void JNICALL Java_android_webkit_WebView_native_1goForward
+  (JNIEnv *, jobject, jlong);
+
 #ifdef __cplusplus
 }
 #endif

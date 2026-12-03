@@ -234,6 +234,48 @@ JNIEXPORT void JNICALL Java_android_webkit_WebView_native_1onResume(JNIEnv *env,
 {
 }
 
+/* Navigation history (diary crashed with JNI-abort NoSuchMethodError
+ * once WebView was enabled): direct webkit_web_view_can_go_back/
+ * go_forward/go_back/go_forward calls. With the opt-in off the
+ * widget is the plain View fallback, so answer false/no-op rather
+ * than asserting on the wrong GObject type. clearHistory: WebKit2
+ * keeps history in the network process; webkit_web_view_load_about_blank
+ * has no history-clear API in this build, so the call is accepted
+ * and the in-process list left as-is (recorded gap, not faked). */
+JNIEXPORT jboolean JNICALL Java_android_webkit_WebView_native_1canGoBack(JNIEnv *env, jobject this, jlong widget_ptr)
+{
+	if (!getenv("ATL_UGLY_ENABLE_WEBVIEW"))
+		return JNI_FALSE;
+	return webkit_web_view_can_go_back(_PTR(widget_ptr)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_android_webkit_WebView_native_1canGoForward(JNIEnv *env, jobject this, jlong widget_ptr)
+{
+	if (!getenv("ATL_UGLY_ENABLE_WEBVIEW"))
+		return JNI_FALSE;
+	return webkit_web_view_can_go_forward(_PTR(widget_ptr)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_android_webkit_WebView_native_1goBack(JNIEnv *env, jobject this, jlong widget_ptr)
+{
+	if (!getenv("ATL_UGLY_ENABLE_WEBVIEW"))
+		return;
+	webkit_web_view_go_back(_PTR(widget_ptr));
+}
+
+JNIEXPORT void JNICALL Java_android_webkit_WebView_native_1goForward(JNIEnv *env, jobject this, jlong widget_ptr)
+{
+	if (!getenv("ATL_UGLY_ENABLE_WEBVIEW"))
+		return;
+	webkit_web_view_go_forward(_PTR(widget_ptr));
+}
+
+JNIEXPORT void JNICALL Java_android_webkit_WebView_native_1clearHistory(JNIEnv *env, jobject this, jlong widget_ptr)
+{
+	/* no history-clear entry point in WebKitGTK 6.0's public API;
+	 * see comment above. */
+}
+
 JNIEXPORT void JNICALL Java_android_webkit_WebView_native_1loadDataWithBaseURL(JNIEnv *env, jobject this, jlong widget_ptr, jstring base_url, jstring data_jstr, jstring mime_type, jstring encoding)
 {
 	if (!getenv("ATL_UGLY_ENABLE_WEBVIEW"))

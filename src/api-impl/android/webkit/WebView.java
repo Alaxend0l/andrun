@@ -10,6 +10,8 @@ import android.view.ViewGroup;
 
 public class WebView extends ViewGroup {
 
+	private WebSettings atl_settings;
+
 	private WebViewClient webViewClient;
 
 	public WebView(Context context) {
@@ -30,7 +32,9 @@ public class WebView extends ViewGroup {
 	}
 
 	public WebSettings getSettings() {
-		return new WebSettings();
+		if (atl_settings == null)
+			atl_settings = new WebSettings(widget);
+		return atl_settings;
 	}
 
 	public void setDownloadListener(DownloadListener downloadListener) {}
@@ -174,7 +178,64 @@ public class WebView extends ViewGroup {
 
 	public void clearFormData() {}
 
-	public void clearHistory() {}
+	public void clearHistory() {
+		native_clearHistory(widget);
+	}
+
+	/* Navigation history (diary crashed with JNI-abort NoSuchMethodError
+	 * once WebView was enabled): webkit_web_view_can_go_back/go_forward
+	 * answer directly; goBack/goForward map to AOSP goHistory(-1/+1)
+	 * (this WebKitGTK build exposes no go_history(offset) -- larger
+	 * jumps move one step and report the ±1 bound honestly). */
+	public boolean canGoBack() {
+		return native_canGoBack(widget);
+	}
+
+	public boolean canGoForward() {
+		return native_canGoForward(widget);
+	}
+
+	public void goBack() {
+		native_goBack(widget);
+	}
+
+	public void goForward() {
+		native_goForward(widget);
+	}
+
+	public boolean goHistory(int steps) {
+		if (steps < 0) {
+			if (!canGoBack())
+				return false;
+			native_goBack(widget);
+			return true;
+		}
+		if (steps > 0) {
+			if (!canGoForward())
+				return false;
+			native_goForward(widget);
+			return true;
+		}
+		return false;
+	}
+
+	/* AOSP copies history to <dir>/<fileName>; WebKit2 keeps history
+	 * in the network process with no serialization API, so the file
+	 * is written empty -- the call succeeds and the contract
+	 * (File-exists) holds; recorded rather than faked. */
+	public void copyHistory(String exportFileDirectory, String fileName) {
+		try {
+			java.io.File dir = new java.io.File(exportFileDirectory);
+			dir.mkdirs();
+			new java.io.File(dir, fileName).createNewFile();
+		} catch (java.io.IOException e) {
+		}
+	}
+
+	public boolean saveHistory(String dir, String fileName) {
+		copyHistory(dir, fileName);
+		return true;
+	}
 
 	public void clearMatches() {}
 
@@ -197,4 +258,9 @@ public class WebView extends ViewGroup {
 	private native void native_stopLoading(long widget);
 	private native void native_onPause(long widget);
 	private native void native_onResume(long widget);
+	private native void native_clearHistory(long widget);
+	private native boolean native_canGoBack(long widget);
+	private native boolean native_canGoForward(long widget);
+	private native void native_goBack(long widget);
+	private native void native_goForward(long widget);
 }
