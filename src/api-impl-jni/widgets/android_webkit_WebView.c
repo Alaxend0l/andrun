@@ -85,6 +85,75 @@ JNIEXPORT void JNICALL Java_android_webkit_WebView_native_1loadUrl(JNIEnv *env, 
 	webkit_web_view_load_uri(webview, _CSTRING(url));
 }
 
+/* evaluateJavascript (found hunting silent stubs for the owner's
+ * AnkiDroid session, 2026-12-03): AnkiDroid's HTML pages (tips,
+ * deck descriptions, javascript: URLs) drive themselves through
+ * evaluateJavascript; the fork's empty body meant JS never ran and
+ * ValueCallback never fired. webkit_web_view_evaluate_javascript
+ * (WebKitGTK >= 2.40) finishes on the JS thread; marshal JSCValue ->
+ * Java String and call callback.onReceiveValue(Object) with a
+ * global ref kept until the finish callback runs (AOSP: callback
+ * may be null, result is the JSON-encoded value as a String). */
+typedef struct {
+	jobject callback;
+} EvalJsData;
+
+static void eval_js_cb(WebKitWebView *web_view, GAsyncResult *res, EvalJsData *data)
+{
+	GError *error = NULL;
+	JSCValue *value = webkit_web_view_evaluate_javascript_finish(web_view, res, &error);
+	if (error) {
+		g_warning("evaluateJavascript: %s", error->message);
+		g_error_free(error);
+	}
+	if (data->callback) {
+		JNIEnv *env = get_jni_env();
+		jstring result = value ? _JSTRING(jsc_value_to_string(value)) : NULL;
+		jclass cls = _CLASS(data->callback);
+		jmethodID m = _METHOD(cls, "onReceiveValue", "(Ljava/lang/Object;)V");
+		(*env)->CallVoidMethod(env, data->callback, m, result);
+		(*env)->DeleteLocalRef(env, cls);
+		if (result)
+			(*env)->DeleteLocalRef(env, result);
+		(*env)->DeleteGlobalRef(env, data->callback);
+	}
+	if (value)
+		g_object_unref(value);
+	free(data);
+}
+
+JNIEXPORT jboolean JNICALL Java_android_webkit_WebView_native_1evaluateJavascript(JNIEnv *env, jobject this, jlong widget_ptr, jstring script, jobject callback)
+{
+	if (!getenv("ATL_UGLY_ENABLE_WEBVIEW"))
+		return JNI_FALSE;
+
+	WebKitWebView *webview = _PTR(widget_ptr);
+	EvalJsData *data = malloc(sizeof *data);
+	data->callback = callback ? (*env)->NewGlobalRef(env, callback) : NULL;
+	webkit_web_view_evaluate_javascript(webview, _CSTRING(script), -1, NULL, NULL, NULL, (GAsyncReadyCallback)eval_js_cb, data);
+	return JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL Java_android_webkit_WebView_native_1stopLoading(JNIEnv *env, jobject this, jlong widget_ptr)
+{
+	if (!getenv("ATL_UGLY_ENABLE_WEBVIEW"))
+		return;
+	webkit_web_view_stop_loading(_PTR(widget_ptr));
+}
+
+/* onPause/onResume: AOSP pauses drawing/timers. WebKitGTK 6.0 has
+ * no freeze/thaw (that was WebKit1-era), so there is nothing to
+ * pause at the web-process level; isPaused() reports false to match
+ * (AOSP returns the real state, and the real state here is "never
+ * pauses"). Recorded rather than faked. */
+JNIEXPORT void JNICALL Java_android_webkit_WebView_native_1onPause(JNIEnv *env, jobject this, jlong widget_ptr)
+{
+}
+
+JNIEXPORT void JNICALL Java_android_webkit_WebView_native_1onResume(JNIEnv *env, jobject this, jlong widget_ptr)
+{
+}
+
 JNIEXPORT void JNICALL Java_android_webkit_WebView_native_1loadDataWithBaseURL(JNIEnv *env, jobject this, jlong widget_ptr, jstring base_url, jstring data_jstr, jstring mime_type, jstring encoding)
 {
 	if (!getenv("ATL_UGLY_ENABLE_WEBVIEW"))

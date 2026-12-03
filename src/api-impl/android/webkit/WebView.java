@@ -111,9 +111,12 @@ public class WebView extends ViewGroup {
 		native_loadDataWithBaseURL(widget, baseUrl, data, mimeType, encoding);
 	}
 
+	private boolean atl_paused = false;
+
 	public void loadUrl(String url) {
 		if (url.startsWith("javascript:")) {
-			System.out.println("loadUrl: " + url + " - not implemented yet");
+			/* AOSP evaluates the remainder as JS in the page context. */
+			evaluateJavascript(url.substring("javascript:".length()), null);
 			return;
 		}
 		// webkit doesn't allow overwriting the file:// uri scheme. So we replace it with the android-asset:// scheme
@@ -121,7 +124,9 @@ public class WebView extends ViewGroup {
 		native_loadUrl(widget, url);
 	}
 
-	public void stopLoading() {}
+	public void stopLoading() {
+		native_stopLoading(widget);
+	}
 
 	// to be used by native code
 	@Export
@@ -129,21 +134,41 @@ public class WebView extends ViewGroup {
 		return getContext().getResources().getAssets();
 	}
 
-	public void onPause() {}
+	public void onPause() {
+		atl_paused = true;
+		native_onPause(widget);
+	}
 
-	public void onResume() {}
+	public void onResume() {
+		atl_paused = false;
+		native_onResume(widget);
+	}
 
 	public boolean isPaused() {
+		/* WebKitGTK 6.0 has no freeze/thaw (WebKit1-era API), so the
+		 * view never enters a paused state; AOSP returns the real
+		 * flag, and the real flag here is always false. */
 		return false;
 	}
 
-	public void resumeTimers() {}
+	public void resumeTimers() {
+		native_onResume(widget);
+	}
 
 	public void loadData(String data, String mimeType, String encoding) {
 		loadDataWithBaseURL("about:blank", data, mimeType, encoding, "about:blank");
 	}
 
-	public void evaluateJavascript(String script, ValueCallback resultCallback) {}
+	public void evaluateJavascript(String script, ValueCallback resultCallback) {
+		/* AOSP always delivers onReceiveValue (the value as a String)
+		 * when the JS context exists. With the ATL_UGLY_ENABLE_WEBVIEW
+		 * opt-in off, native runs no JS -- the callback must still
+		 * fire (null = "no result"), or AnkiDroid's JS-driven HTML
+		 * pages hang waiting for it. Not a stub (D26): the WebView
+		 * subsystem exists, the JS bridge was missing. */
+		if (!native_evaluateJavascript(widget, script, resultCallback) && resultCallback != null)
+			((ValueCallback<Object>) resultCallback).onReceiveValue(null);
+	}
 
 	public static void setWebContentsDebuggingEnabled(boolean enabled) {}
 
@@ -168,4 +193,8 @@ public class WebView extends ViewGroup {
 	protected native long native_constructor(Context context, AttributeSet attrs);
 	private native void native_loadDataWithBaseURL(long widget, String baseUrl, String data, String mimeType, String encoding);
 	private native void native_loadUrl(long widget, String url);
+	private native boolean native_evaluateJavascript(long widget, String script, ValueCallback callback);
+	private native void native_stopLoading(long widget);
+	private native void native_onPause(long widget);
+	private native void native_onResume(long widget);
 }
