@@ -672,11 +672,18 @@ static void open(GtkApplication *app, GFile **files, gint nfiles, const gchar *h
 	gtk_window_set_default_size(GTK_WINDOW(window), d->window_width, d->window_height);
 	g_signal_connect(window, "close-request", G_CALLBACK(app_exit), env);
 
-	GtkWidget *header_bar = gtk_header_bar_new();
-	GtkWidget *back_button = back_button_new();
+	/* With decorations disabled (ATL_DISABLE_WINDOW_DECORATIONS=1, the
+	 * phone-launcher default) skip the CSD title bar entirely: Android
+	 * apps draw their own action bar, and on a phone any extra chrome
+	 * bar is unwanted. Back navigation stays available via key events
+	 * (KEYCODE_BACK); only the visible back button goes away. */
+	if (decorated) {
+		GtkWidget *header_bar = gtk_header_bar_new();
+		GtkWidget *back_button = back_button_new();
 
-	gtk_header_bar_pack_start(GTK_HEADER_BAR(header_bar), back_button);
-	gtk_window_set_titlebar(GTK_WINDOW(window), header_bar);
+		gtk_header_bar_pack_start(GTK_HEADER_BAR(header_bar), back_button);
+		gtk_window_set_titlebar(GTK_WINDOW(window), header_bar);
+	}
 	GtkDropTarget *drop_target = gtk_drop_target_new(G_TYPE_STRING, GDK_ACTION_COPY);
 	g_signal_connect(drop_target, "drop", G_CALLBACK(on_drop), NULL);
 	gtk_widget_add_controller(window, GTK_EVENT_CONTROLLER(drop_target));
