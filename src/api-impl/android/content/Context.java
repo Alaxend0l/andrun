@@ -495,6 +495,18 @@ public abstract class Context {
 		startActivity(intent);
 	}
 
+	// AOSP: starts the activity if no instance of its task is already running,
+	// returning true if it was started, false if an existing task instance was
+	// found and brought to the foreground. ATL always starts the activity (it
+	// has no reusable background task instances to bring forward), so this
+	// delegates to startActivity and reports true. (AnkiDroid's IntentHandler
+	// launcher trampoline calls this then finish(); missing it crashed boot
+	// with NoSuchMethodError, run anki-g1 log:523-526.)
+	public boolean startActivityIfNeeded(Intent intent, int requestCode) {
+		startActivity(intent);
+		return true;
+	}
+
 	public final TypedArray obtainStyledAttributes(AttributeSet set, int[] attrs) {
 		return getTheme().obtainStyledAttributes(set, attrs, 0, 0);
 	}
