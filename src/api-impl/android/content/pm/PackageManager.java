@@ -1881,6 +1881,18 @@ public class PackageManager {
 				return PERMISSION_GRANTED;
 			case "android.permission.ACCESS_NETWORK_STATE":
 				return PERMISSION_GRANTED;
+			// INTERNET is a *normal* (install-time) permission: real
+			// Android grants it at install when the manifest declares
+			// it, and the ATL sandbox policy already models it (network
+			// "none" without INTERNET, "internet" with it —
+			// docs/sandbox.md), so reporting denial contradicted the
+			// sandbox's own behaviour. AnkiDroid's first-run permission
+			// screen looped on the denial and fell back to
+			// ACTION_APPLICATION_DETAILS_SETTINGS, an implicit settings
+			// intent ATL cannot resolve (a blank window).
+			case "android.permission.INTERNET":
+			case "android.permission.CHANGE_NETWORK_STATE":
+				return PERMISSION_GRANTED;
 			// only tell the app that it can access location if it *actually* can
 			// (until we find apps that refuse to launch without being lied to anyway)
 			case "android.permission.ACCESS_FINE_LOCATION":

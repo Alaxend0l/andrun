@@ -1136,7 +1136,29 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
 	}
 
 	public void requestPermissions(String[] permissions, int requestCode) {
-		Slog.w(TAG, "requestPermissions(" + Arrays.toString(permissions) + "): not handled");
+		/* AOSP posts the user's dialog answer to
+		 * onRequestPermissionsResult; ATL has no runtime-permission
+		 * dialog (checkPermission grants what the sandbox provides,
+		 * and the INTERNET-class normal permissions are install-time
+		 * grants), so the only possible answer is checkPermission's
+		 * current verdict, dispatched synchronously. Delivering it is
+		 * what ends the caller's request loop: apps that wait for the
+		 * callback (AnkiDroid's first-run permission screen) otherwise
+		 * re-prompt, toast "grant manually in Settings" and launch an
+		 * ACTION_APPLICATION_DETAILS_SETTINGS intent ATL cannot
+		 * resolve. shouldShowRequestPermissionRationale stays false:
+		 * no denial was ever *shown* to the user. */
+		int[] results = new int[permissions.length];
+		for (int i = 0; i < permissions.length; i++)
+			results[i] = getPackageManager().checkPermission(permissions[i], getPackageName());
+		onRequestPermissionsResult(requestCode, permissions, results);
+	}
+
+	public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+		/* AOSP's default forwards to the active Fragment manager's
+		 * fragments; ATL has no fragment dispatch here (fragments
+		 * register their own callbacks elsewhere), so the activity's
+		 * own override is the endpoint. */
 	}
 
 	public boolean shouldShowRequestPermissionRationale(String permission) {
