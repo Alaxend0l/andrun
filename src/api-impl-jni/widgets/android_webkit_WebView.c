@@ -76,6 +76,86 @@ JNIEXPORT jlong JNICALL Java_android_webkit_WebView_native_1constructor(JNIEnv *
 	return _INTPTR(webview);
 }
 
+/* WebSettings bridge: resolve the WebView's WebKitSettings (NULL
+ * when the ATL_UGLY_ENABLE_WEBVIEW opt-in is off -- the View
+ * fallback has no settings object -- so every setter NULL-checks).
+ * getDefaultUserAgent/UA string round-trip webkit's own value
+ * (the old constant "GDPR VIOLATION" made every page see a
+ * placeholder UA). */
+static WebKitSettings *webview_settings(jlong widget_ptr)
+{
+	if (!getenv("ATL_UGLY_ENABLE_WEBVIEW"))
+		return NULL;
+	return webkit_web_view_get_settings(_PTR(widget_ptr));
+}
+
+JNIEXPORT jstring JNICALL Java_android_webkit_WebSettings_default_1user_1agent(JNIEnv *env, jclass cls)
+{
+	/* AOSP derives the default UA from the WebKit version; this
+	 * WebKitGTK build exposes no webkit_web_context_get_settings to
+	 * read a shared default from (settings live per WebKitWebView),
+	 * and with the opt-in off there is no view at all. Honest
+	 * "unknown" rather than the fork's "GDPR VIOLATION" joke or a
+	 * null that NPEs concatenating callers. Per-view UA round-trips
+	 * exactly via getUserAgentString/setUserAgentString. */
+	return _JSTRING("unknown");
+}
+
+JNIEXPORT jstring JNICALL Java_android_webkit_WebSettings_native_1get_1user_1agent_1string(JNIEnv *env, jobject this, jlong widget_ptr)
+{
+	WebKitSettings *settings = webview_settings(widget_ptr);
+	return _JSTRING(settings ? webkit_settings_get_user_agent(settings) : "unknown");
+}
+
+JNIEXPORT void JNICALL Java_android_webkit_WebSettings_native_1set_1user_1agent_1string(JNIEnv *env, jobject this, jlong widget_ptr, jstring ua)
+{
+	WebKitSettings *settings = webview_settings(widget_ptr);
+	if (settings)
+		webkit_settings_set_user_agent(settings, _CSTRING(ua));
+}
+
+JNIEXPORT void JNICALL Java_android_webkit_WebSettings_native_1set_1enable_1javascript(JNIEnv *env, jobject this, jlong widget_ptr, jboolean enabled)
+{
+	WebKitSettings *settings = webview_settings(widget_ptr);
+	if (settings)
+		webkit_settings_set_enable_javascript(settings, enabled);
+}
+
+JNIEXPORT void JNICALL Java_android_webkit_WebSettings_native_1set_1auto_1load_1images(JNIEnv *env, jobject this, jlong widget_ptr, jboolean enabled)
+{
+	WebKitSettings *settings = webview_settings(widget_ptr);
+	if (settings)
+		webkit_settings_set_auto_load_images(settings, enabled);
+}
+
+JNIEXPORT void JNICALL Java_android_webkit_WebSettings_native_1set_1zoom_1level(JNIEnv *env, jobject this, jlong widget_ptr, jfloat level)
+{
+	if (!getenv("ATL_UGLY_ENABLE_WEBVIEW"))
+		return;
+	webkit_web_view_set_zoom_level(_PTR(widget_ptr), level);
+}
+
+JNIEXPORT void JNICALL Java_android_webkit_WebSettings_native_1set_1media_1playback_1requires_1user_1gesture(JNIEnv *env, jobject this, jlong widget_ptr, jboolean require)
+{
+	WebKitSettings *settings = webview_settings(widget_ptr);
+	if (settings)
+		webkit_settings_set_media_playback_requires_user_gesture(settings, require);
+}
+
+JNIEXPORT void JNICALL Java_android_webkit_WebSettings_native_1set_1javascript_1can_1open_1windows_1automatically(JNIEnv *env, jobject this, jlong widget_ptr, jboolean flag)
+{
+	WebKitSettings *settings = webview_settings(widget_ptr);
+	if (settings)
+		webkit_settings_set_javascript_can_open_windows_automatically(settings, flag);
+}
+
+JNIEXPORT void JNICALL Java_android_webkit_WebSettings_native_1set_1allow_1universal_1access_1from_1file_1urls(JNIEnv *env, jobject this, jlong widget_ptr, jboolean allow)
+{
+	WebKitSettings *settings = webview_settings(widget_ptr);
+	if (settings)
+		webkit_settings_set_allow_universal_access_from_file_urls(settings, allow);
+}
+
 JNIEXPORT void JNICALL Java_android_webkit_WebView_native_1loadUrl(JNIEnv *env, jobject this, jlong widget_ptr, jstring url)
 {
 	if (!getenv("ATL_UGLY_ENABLE_WEBVIEW"))
