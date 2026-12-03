@@ -60,7 +60,7 @@ JNIEXPORT void JNICALL Java_android_webkit_WebSettings_native_1set_1zoom_1level
  * Method:    native_set_media_playback_requires_user_gesture
  * Signature: (JZ)V
  */
-JNIEXPORT void JNICALL Java_android_webkit_WebSettings_native_1set_1media_1playback_requires_1user_1gesture
+JNIEXPORT void JNICALL Java_android_webkit_WebSettings_native_1set_1media_1playback_1requires_1user_1gesture
   (JNIEnv *, jobject, jlong, jboolean);
 
 /*
