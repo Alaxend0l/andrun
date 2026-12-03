@@ -4007,6 +4007,7 @@ public class View implements Drawable.Callback {
 	private int atl_next_focus_right_id = NO_ID;
 	private int atl_next_focus_up_id = NO_ID;
 	private int atl_next_focus_down_id = NO_ID;
+	private int atl_next_focus_forward_id = NO_ID;
 
 	public void setNextFocusLeftId(int id) {
 		atl_next_focus_left_id = id;
@@ -4038,6 +4039,20 @@ public class View implements Drawable.Callback {
 
 	public int getNextFocusUpId() {
 		return atl_next_focus_up_id;
+	}
+
+	/* AOSP added setNextFocusForwardId/getNextFocusForwardId (API 21)
+	 * alongside the Left/Right/Up/Down quartet, which the fork already
+	 * stores; the forward pair was simply overlooked, and AnkiDroid's
+	 * card-edit layout calls it in onViewCreated -- NoSuchMethodError
+	 * caught by ACRA (queued report 2026-12-03T19:28). Same storage
+	 * pattern as the siblings. */
+	public void setNextFocusForwardId(int id) {
+		atl_next_focus_forward_id = id;
+	}
+
+	public int getNextFocusForwardId() {
+		return atl_next_focus_forward_id;
 	}
 
 	public void setHasTransientState(boolean hasTransientState) {
