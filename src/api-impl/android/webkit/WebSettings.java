@@ -165,14 +165,11 @@ public class WebSettings {
 
 	public void setAllowFileAccessFromFileURLs(boolean allow) {}
 
-	private native long native_webview_get_settings(long webview);
 	private native String native_get_user_agent_string(long webview);
 	private native void native_set_user_agent_string(long webview, String ua);
 	private native void native_set_enable_javascript(long webview, boolean enabled);
 	private native void native_set_auto_load_images(long webview, boolean enabled);
-	private native void native_set_allow_zooming(long webview, boolean allowed);
 	private native void native_set_zoom_level(long webview, float level);
-	private native void native_set_mixed_content_policy(long webview, int policy);
 	private native void native_set_media_playback_requires_user_gesture(long webview, boolean require);
 	private native void native_set_javascript_can_open_windows_automatically(long webview, boolean flag);
 	private native void native_set_allow_universal_access_from_file_urls(long webview, boolean allow);
