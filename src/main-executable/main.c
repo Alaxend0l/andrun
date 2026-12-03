@@ -830,6 +830,17 @@ int main(int argc, char **argv)
 	// for correct functionality
 	setenv("LC_ALL", "C.UTF-8", 1);
 
+	/* Route the "default" ALSA device (what the audio JNI opens) through
+	 * our shipped config, which sets PipeWire's defaults.pipewire.role to
+	 * "music": role-less streams land on a sink the phone's media volume
+	 * keys do not control, so app audio ignored the device volume.
+	 * Not forced (flag 0): a sandbox or developer can pre-set
+	 * ALSA_CONFIG_PATH to override; skipped when the file is absent
+	 * (e.g. a bare builddir tree without `ninja install`) so ALSA
+	 * keeps its normal config instead of failing to open the device. */
+	if (access(INSTALL_DATADIR "/atl/alsa.conf", F_OK) == 0)
+		setenv("ALSA_CONFIG_PATH", INSTALL_DATADIR "/atl/alsa.conf", 0);
+
 	libc_bio_set_apply_path_overrides_func(apply_path_overrides);
 
 	struct jni_callback_data *callback_data = malloc(sizeof(struct jni_callback_data));

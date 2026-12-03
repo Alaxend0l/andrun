@@ -95,6 +95,13 @@ install_data([
              ],
              install_dir: join_paths(get_option('prefix'), get_option('datadir')) + '/atl/system/etc')
 
+# ALSA config pointing ATL's "default" device at PipeWire with
+# media.role=music (main.c sets ALSA_CONFIG_PATH to this)
+install_data([
+             	'src/main-executable/alsa.conf'
+             ],
+             install_dir: join_paths(get_option('prefix'), get_option('datadir')) + '/atl')
+
 #tools
 subdir('tools/jni_upcall_gen')
 
