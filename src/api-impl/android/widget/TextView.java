@@ -174,9 +174,40 @@ public class TextView extends View {
 	public native final void native_setText(String text);
 
 	public void setTextSize(int unit, float size) {
-		if (unit != TypedValue.COMPLEX_UNIT_SP)
-			System.out.println("setTextSize called with non-SP unit (" + unit + "), we don't currently handle that");
-		setTextSize(size);
+		/* AOSP setTextSize(unit, size) resolves the size to final
+		 * pixels via TypedValue.applyDimension (PX as-is, DIP*
+		 * density, SP* scaledDensity, PT* density*160/72, IN*
+		 * density*160) and stores that. The old branch printed
+		 * "we don't currently handle that" for every non-SP unit
+		 * and passed the raw number through, so AnkiDroid's
+		 * Html.fromHtml small/large spans (COMPLEX_UNIT_PX) emitted
+		 * noise while relying on the fallthrough. The fork's
+		 * getDeviceDensity() pins density == scaledDensity == 1 and
+		 * native treats the value 1:1 (px == Pango pt), so PX/DIP/
+		 * SP all collapse to the raw size -- the existing SP
+		 * rendering is unchanged -- while PT/IN get AOSP's real
+		 * multipliers. */
+		final float density = getResources().getDisplayMetrics().density;
+		switch (unit) {
+		case TypedValue.COMPLEX_UNIT_PX:
+			setTextSize(size);
+			return;
+		case TypedValue.COMPLEX_UNIT_DIP:
+			setTextSize(size * density);
+			return;
+		case TypedValue.COMPLEX_UNIT_SP:
+			setTextSize(size * getResources().getDisplayMetrics().scaledDensity);
+			return;
+		case TypedValue.COMPLEX_UNIT_PT:
+			setTextSize(size * density * (160.0f / 72.0f));
+			return;
+		case TypedValue.COMPLEX_UNIT_IN:
+			setTextSize(size * density * 160.0f);
+			return;
+		default:
+			System.out.println("setTextSize called with unknown unit (" + unit + ")");
+			setTextSize(size);
+		}
 	}
 	public native void setTextSize(float size);
 
