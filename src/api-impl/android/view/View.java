@@ -3552,15 +3552,22 @@ public class View implements Drawable.Callback {
 	 * (SCROLLBARS_STYLE_MASK — the fork already declares these
 	 * constants) and its scrollbar drawing, opacity computation and
 	 * padding resolution read it back. The setter dropped the value.
-	 * Stored with AOSP's default (SCROLLBARS_INSIDE_INSET); the
-	 * **scrollbar drawing gap** (same as the fading-edge one above)
-	 * stays recorded — nothing here paints a scrollbar to apply the
-	 * style to. AOSP's own getScrollBarStyle is @hide, so no public
-	 * caller reads it. */
-	private int atl_scrollbar_style = SCROLLBARS_INSIDE_INSET;
+	 * Stored with AOSP's default (mViewFlags starts 0 =
+	 * SCROLLBARS_INSIDE_OVERLAY); the **scrollbar drawing gap**
+	 * (same as the fading-edge one above) stays recorded — nothing
+	 * here paints a scrollbar to apply the style to. An earlier note
+	 * here claimed getScrollBarStyle() was @hide: it is not, it is
+	 * public since API 1, and AnkiDroid's SafeWebViewLayout
+	 * constructor calls it — the shared-deck ("Nederlanki") screen
+	 * died inflating the layout with NoSuchMethodError. */
+	private int atl_scrollbar_style = SCROLLBARS_INSIDE_OVERLAY;
 
 	public void setScrollBarStyle(int style) {
 		atl_scrollbar_style = style & SCROLLBARS_STYLE_MASK;
+	}
+
+	public int getScrollBarStyle() {
+		return atl_scrollbar_style;
 	}
 
 	public void setVerticalScrollbarPosition(int position) {

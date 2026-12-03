@@ -34,14 +34,20 @@ public class AnimationUtils {
 				parser.next();
 			String name = parser.getName();
 			switch (name) {
+				case "accelerateDecelerateInterpolator":
+					return new AccelerateDecelerateInterpolator();
 				case "accelerateInterpolator":
 					return new AccelerateInterpolator(parseFloat(parser, "factor", 1.0f));
 				case "anticipateInterpolator":
 					return new AnticipateInterpolator(parseFloat(parser, "tension", 2.0f));
 				case "anticipateOvershootInterpolator":
+					/* AOSP: extraTension defaults to 1.0 and the
+					 * (tension, extraTension) ctor multiplies them;
+					 * the fork's ctor already folds in AOSP's own
+					 * 1.5 base factor. */
 					return new AnticipateOvershootInterpolator(
 					    parseFloat(parser, "tension", 2.0f),
-					    parseFloat(parser, "extraTension", 2.0f));
+					    parseFloat(parser, "extraTension", 1.0f));
 				case "bounceInterpolator":
 					return new BounceInterpolator();
 				case "cycleInterpolator":
