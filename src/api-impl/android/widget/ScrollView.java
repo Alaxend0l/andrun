@@ -18,10 +18,18 @@ public class ScrollView extends FrameLayout {
 	private static final long ANIMATED_SCROLL_GAP = 250;
 	private long mLastScroll = 0;
 	private OverScroller mScroller;
+	private boolean mFillViewport = false;
 
 	public ScrollView(Context context, AttributeSet attrs) {
 		super(context, attrs);
 		ensureScroller();
+		/* AOSP ScrollView's constructor reads android:fillViewport from XML;
+		 * without it org.fossify.paint's MyScrollView (fillViewport="true" over
+		 * a match_parent RelativeLayout) collapsed to a 0-height canvas. */
+		android.content.res.TypedArray a =
+				context.obtainStyledAttributes(attrs, com.android.internal.R.styleable.ScrollView);
+		setFillViewport(a.getBoolean(com.android.internal.R.styleable.ScrollView_fillViewport, false));
+		a.recycle();
 	}
 
 	public ScrollView(Context context) {
@@ -136,15 +144,33 @@ public class ScrollView extends FrameLayout {
 			View child = getChildAt(0);
 			ViewGroup.LayoutParams lp = child.getLayoutParams();
 			int childWidthMeasureSpec = getChildMeasureSpec(widthMeasureSpec, 0, lp.width);
-			int childHeightMeasureSpec = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
+			/* AOSP 7.1 ScrollView.onMeasure: a match_parent child gets
+			 * EXACTLY(...), and with fillViewport a child shorter than the
+			 * viewport is re-measured EXACTLY(viewport height).  The old fork
+			 * code always used UNSPECIFIED(0), so org.fossify.paint's
+			 * match_parent RelativeLayout measured 0 tall and the canvas
+			 * rendered as a white line. */
+			int childHeightMeasureSpec = MeasureSpec.makeMeasureSpec(
+					(mFillViewport && height != Integer.MAX_VALUE) ? height : 0,
+					lp.height == ViewGroup.LayoutParams.MATCH_PARENT
+							? MeasureSpec.EXACTLY : MeasureSpec.UNSPECIFIED);
 			child.measure(childWidthMeasureSpec, childHeightMeasureSpec);
 			width = child.getMeasuredWidth();
 			height = child.getMeasuredHeight();
+
+			if (mFillViewport && height < MeasureSpec.getSize(heightMeasureSpec)) {
+				childHeightMeasureSpec = MeasureSpec.makeMeasureSpec(
+						MeasureSpec.getSize(heightMeasureSpec), MeasureSpec.EXACTLY);
+				child.measure(childWidthMeasureSpec, childHeightMeasureSpec);
+				height = child.getMeasuredHeight();
+			}
 		}
 		setMeasuredDimension(resolveSize(width, widthMeasureSpec), resolveSize(height, heightMeasureSpec));
 	}
 
-	public void setFillViewport(boolean fillViewport) {}
+	public void setFillViewport(boolean fillViewport) {
+		mFillViewport = fillViewport;
+	}
 
 	/* AOSP ScrollView's scrollbar-helper overrides (the shape
 	 * View.canScrollVertically reads). ATL's ScrollView really scrolls its
