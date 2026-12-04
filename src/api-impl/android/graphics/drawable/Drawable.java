@@ -182,12 +182,28 @@ public class Drawable {
 		}
 	}
 
+	/* AOSP Drawable keeps mVisible/mLevel/mLayoutDirection/
+	 * mAutoMirrored/mAlpha as plain fields; the fork's setters
+	 * dropped the values and the getters returned constants, so
+	 * LevelListDrawable/animated drawable drivers read back lies
+	 * (getLevel() = 0 after setLevel(5000), isVisible() = true
+	 * after setVisible(false)). Defaults mirror AOSP: visible,
+	 * level 0, LTR, not mirrored, alpha 0xFF. */
+	private boolean visible = true;
+	private int level = 0;
+	private int layoutDirection = LayoutDirection.LTR;
+	private boolean autoMirrored = false;
+	private int alpha = 0xFF;
+
+	/* AOSP: returns whether the visibility actually changed. */
 	public boolean isVisible() {
-		return true;
+		return visible;
 	}
 
 	public boolean setVisible(boolean visible, boolean restart) {
-		return false;
+		boolean changed = this.visible != visible;
+		this.visible = visible;
+		return changed;
 	}
 
 	protected static TypedArray obtainAttributes(Resources r, Theme theme, AttributeSet set, int[] attrs) {
@@ -199,8 +215,14 @@ public class Drawable {
 
 	public void clearColorFilter() {}
 
-	public final int getLevel() { return 0; }
-	public final boolean setLevel(int level) { return false; }
+	/* AOSP: stores the level, returns whether it changed (LevelListDrawable
+	 * and friends drive state off that return). */
+	public final int getLevel() { return level; }
+	public final boolean setLevel(int level) {
+		boolean changed = this.level != level;
+		this.level = level;
+		return changed;
+	}
 
 	public void setColorFilter(int color, PorterDuff.Mode mode) {
 		setColorFilter(new PorterDuffColorFilter(color, mode));
@@ -411,11 +433,14 @@ public class Drawable {
 		return false;
 	}
 
-	public void setAlpha(int alpha) {}
+	/* AOSP base stores the alpha (0xFF default); the fork's setAlpha
+	 * vanished while getAlpha said 0xFF no matter what. */
+	public void setAlpha(int alpha) {
+		this.alpha = alpha;
+	}
 
-	/* AOSP default: subclasses that support alpha override both */
 	public int getAlpha() {
-		return 0xFF;
+		return alpha;
 	}
 
 	public boolean getPadding(Rect padding) {
@@ -437,22 +462,27 @@ public class Drawable {
 
 	public void setDither(boolean dither) {}
 
-	public void setAutoMirrored(boolean mirrored) {}
+	/* AOSP stores the flag; isAutoMirrored() must report it back
+	 * (RTL mirroring decisions ask it). */
+	public void setAutoMirrored(boolean mirrored) {
+		autoMirrored = mirrored;
+	}
 
 	public boolean isAutoMirrored() {
-		return false;
+		return autoMirrored;
 	}
 
 	public void jumpToCurrentState() {}
 
+	/* AOSP stores it (returns whether it changed; LTR default). */
 	public boolean setLayoutDirection(int layoutDirection) {
-		return false;
+		boolean changed = this.layoutDirection != layoutDirection;
+		this.layoutDirection = layoutDirection;
+		return changed;
 	}
 
-	public void setHotspot(float x, float y) {}
-
 	public int getLayoutDirection() {
-		return LayoutDirection.LTR;
+		return layoutDirection;
 	}
 
 	static int resolveDensity(Resources r, int parentDensity) {
@@ -461,6 +491,10 @@ public class Drawable {
 	}
 
 	public void setFilterBitmap(boolean filter) {}
+
+	/* AOSP base class: no-op (stateful drawables override); no base
+	 * getter to round-trip. */
+	public void setHotspot(float x, float y) {}
 
 	public void setHotspotBounds(int left, int top, int right, int bottom) {}
 
