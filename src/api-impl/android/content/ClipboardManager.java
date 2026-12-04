@@ -78,7 +78,18 @@ public class ClipboardManager extends android.text.ClipboardManager {
 	 */
 	public void setPrimaryClip(ClipData clip) {
 		// this is not the primary clipboard in UNIX sense (not middle click paste)
-		native_set_clipboard(clip.text);
+		String text = "";
+		if (clip != null && clip.getItemCount() > 0) {
+			ClipData.Item item = clip.getItemAt(0);
+			CharSequence value = item.getText();
+			if (value == null && item.getUri() != null) {
+				value = item.getUri().toString();
+			}
+			if (value != null) {
+				text = value.toString();
+			}
+		}
+		native_set_clipboard(text);
 	}
 	/**
 	 * Returns the current primary clip on the clipboard.

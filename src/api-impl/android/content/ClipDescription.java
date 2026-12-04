@@ -45,13 +45,42 @@ public class ClipDescription /*implements Parcelable*/ {
 	public static final int CLASSIFICATION_NOT_PERFORMED = 2;
 	public static final int CLASSIFICATION_COMPLETE = 3;
 
-	public ClipDescription(CharSequence label, String[] mimeTypes) {}
+	/* AOSP keeps the label and mime-type list; the fork's earlier
+	 * version stored nothing (getMimeTypeCount 0, getMimeType
+	 * "FIXME"). Plain value holder now, as in Android. */
+	public ClipDescription(CharSequence label, String[] mimeTypes) {
+		mLabel = label;
+		mMimeTypes = mimeTypes != null ? mimeTypes.clone() : new String[0];
+	}
+
+	public ClipDescription(ClipDescription other) {
+		mLabel = other.mLabel;
+		mMimeTypes = other.mMimeTypes.clone();
+	}
+
+	public CharSequence getLabel() {
+		return mLabel;
+	}
 
 	public int getMimeTypeCount() {
-		return 0;
+		return mMimeTypes.length;
 	}
 
 	public String getMimeType(int index) {
-		return "FIXME";
+		return mMimeTypes[index];
 	}
+
+	/* AOSP: subset of mimeTypes matching the wildcard pattern. */
+	public String[] filterMimeTypes(String mimeType) {
+		java.util.ArrayList<String> kept = new java.util.ArrayList<String>();
+		for (String candidate : mMimeTypes) {
+			if (compareMimeTypes(mimeType, candidate)) {
+				kept.add(candidate);
+			}
+		}
+		return kept.toArray(new String[0]);
+	}
+
+	private final CharSequence mLabel;
+	private final String[] mMimeTypes;
 }
