@@ -40,10 +40,20 @@ class ComposingText {
  */
 public class BaseInputConnection implements InputConnection {
 
+	/* AOSP remembers the target view and full-editor flag (used by
+	 * the real edit paths; the fork's dummy paths ignore them, but
+	 * the values are the object's state). */
+	private final View targetView;
+	private final boolean fullEditor;
+
 	BaseInputConnection(InputMethodManager mgr, boolean fullEditor) {
+		this.targetView = null;
+		this.fullEditor = fullEditor;
 	}
 
 	public BaseInputConnection(View targetView, boolean fullEditor) {
+		this.targetView = targetView;
+		this.fullEditor = fullEditor;
 	}
 
 	public static final void removeComposingSpans(Spannable text) {
@@ -57,12 +67,14 @@ public class BaseInputConnection implements InputConnection {
 	public static void setComposingSpans(Spannable text, int start, int end) {
 	}
 
+	/* AOSP reports -1 when the text has no composing span (0 would
+	 * claim a span starting at offset 0). */
 	public static int getComposingSpanStart(Spannable text) {
-		return 0;
+		return -1;
 	}
 
 	public static int getComposingSpanEnd(Spannable text) {
-		return 0;
+		return -1;
 	}
 
 	/**
@@ -71,21 +83,32 @@ public class BaseInputConnection implements InputConnection {
 	 * subclasses that are real text editors should override this and
 	 * supply their own.
 	 */
+	/* AOSP keeps one mEditable for the dummy editor (commitText and
+	 * friends mutate it); the fork handed out a fresh empty Editable
+	 * per call, so nothing ever accumulated. */
+	private Editable editable;
+
 	public Editable getEditable() {
-		return new Editable();
+		if (editable == null)
+			editable = new Editable();
+		return editable;
 	}
 
-	/**
-	 * Default implementation does nothing.
-	 */
+	/* AOSP tracks mEditorBatchCount and returns true from both (the
+	 * IME uses the pair to group updates); the fork said false. */
+	private int editorBatchCount = 0;
+
 	public boolean beginBatchEdit() {
-		return false;
+		editorBatchCount++;
+		return true;
 	}
 	/**
 	 * Default implementation does nothing.
 	 */
 	public boolean endBatchEdit() {
-		return false;
+		if (editorBatchCount > 0)
+			editorBatchCount--;
+		return true;
 	}
 	/**
 	 * Called when this InputConnection is no longer used by the InputMethodManager.
@@ -104,16 +127,17 @@ public class BaseInputConnection implements InputConnection {
 		return true;
 	}
 	/**
-	 * Default implementation does nothing and returns false.
+	 * AOSP's base acknowledges the completion (return true); the
+	 * fork said false. Same for commitCorrection.
 	 */
 	public boolean commitCompletion(CompletionInfo text) {
-		return false;
+		return true;
 	}
 	/**
 	 * Default implementation does nothing and returns false.
 	 */
 	public boolean commitCorrection(CorrectionInfo correctionInfo) {
-		return false;
+		return true;
 	}
 	/**
 	 * Default implementation replaces any existing composing text with
@@ -182,16 +206,18 @@ public class BaseInputConnection implements InputConnection {
 		return true;
 	}
 	/**
-	 * The default implementation does nothing.
+	 * AOSP's base returns true (the action is acknowledged even
+	 * though the dummy editor has no menu to act on); the fork
+	 * said false.
 	 */
 	public boolean performContextMenuAction(int id) {
-		return false;
+		return true;
 	}
 	/**
-	 * The default implementation does nothing.
+	 * AOSP's base returns true; the fork said false.
 	 */
 	public boolean performPrivateCommand(String action, Bundle data) {
-		return false;
+		return true;
 	}
 	/**
 	 * The default implementation places the given text into the editable,
@@ -212,11 +238,11 @@ public class BaseInputConnection implements InputConnection {
 		return true;
 	}
 	/**
-	 * Provides standard implementation for sending a key event to the window
-	 * attached to the input connection's view.
+	 * AOSP's base sends the key through the dummy editor and
+	 * returns true; the fork said false.
 	 */
 	public boolean sendKeyEvent(KeyEvent event) {
-		return false;
+		return true;
 	}
 
 	/**
