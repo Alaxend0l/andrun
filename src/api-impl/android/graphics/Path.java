@@ -263,9 +263,13 @@ public class Path {
 
 	public void incReserve(int additionalPoints) {}
 
+	/* AOSP SkPath::isConvex(): true when every contour is convex (the empty
+	 * path counts as convex). Implemented natively over the GskPath
+	 * segments (see android_graphics_Path.c); Compose asks this before
+	 * choosing clip/outline paths, so the old STUB-log `false` disabled the
+	 * optimization and logged on every call (D26). */
 	public boolean isConvex() {
-		Log.w("Path", "STUB: isConvex");
-		return false;
+		return native_is_convex(getGskPath());
 	}
 
 	public void set(Path src) {
@@ -314,6 +318,7 @@ public class Path {
 	private static native void native_add_rect(long builder, float left, float top, float right, float bottom);
 	private static native void native_add_round_rect(long builder, float left, float top, float right, float bottom, float[] radii);
 	private static native void native_get_bounds(long path, RectF rect);
+	private static native boolean native_is_convex(long path);
 	private static native long native_transform(long path, long matrix);
 	private static native boolean native_contains(long path, int fill_rule, boolean inverse, float x, float y);
 }

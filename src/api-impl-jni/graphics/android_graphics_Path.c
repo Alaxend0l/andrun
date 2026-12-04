@@ -221,6 +221,132 @@ JNIEXPORT void JNICALL Java_android_graphics_Path_native_1get_1bounds(JNIEnv *en
 	_SET_FLOAT_FIELD(bounds, "bottom", rect.origin.y + rect.size.height);
 }
 
+/*
+ * isConvex(): AOSP's SkPath::isConvex() reports whether every contour of the
+ * path is convex (Compose asks it to pick cheap clip/outline paths; the old
+ * body was `Log.w("Path", "STUB: isConvex"); return false`, which is always
+ * safe but disables the optimization and logs on every call (D26)).
+ * GskPath stores bezier segments rather than SkPath's verb array, so each
+ * contour is collected as a point list -- quad/cubic/conic sampled at a
+ * fixed t step (documented approximation: a sampled arc stays convex within
+ * sampling error) -- and tested with the standard turning test: all
+ * consecutive-edge cross products must share a sign (zeros = collinear,
+ * fine). Degenerate contours (< 3 points) and the empty path are convex,
+ * like SkPath.
+ */
+struct path_convex_data {
+	GArray *pts;         /* current contour, graphene_point_t */
+	gboolean convex;
+};
+
+static float pt_cross(graphene_point_t a, graphene_point_t b, graphene_point_t c)
+{
+	return (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+}
+
+static gboolean convex_check_contour(const GArray *pts)
+{
+	guint n = pts->len;
+	if (n < 3)
+		return TRUE;
+	int sign = 0;
+	for (guint i = 0; i < n; i++) {
+		graphene_point_t a = g_array_index(pts, graphene_point_t, i);
+		graphene_point_t b = g_array_index(pts, graphene_point_t, (i + 1) % n);
+		graphene_point_t c = g_array_index(pts, graphene_point_t, (i + 2) % n);
+		float cross = pt_cross(a, b, c);
+		if (cross > 0) {
+			if (sign < 0)
+				return FALSE;
+			sign = 1;
+		} else if (cross < 0) {
+			if (sign > 0)
+				return FALSE;
+			sign = -1;
+		}
+	}
+	return TRUE;
+}
+
+static void convex_append_quad(GArray *pts, const graphene_point_t *p)
+{
+	/* B(t) = (1-t)^2 P0 + 2t(1-t) P1 + t^2 P2 at t = 1/4, 1/2, 3/4, 1 */
+	for (int i = 1; i <= 4; i++) {
+		float t = i / 4.f, u = 1.f - t;
+		g_array_append_val(pts, GRAPHENE_POINT_INIT(
+			u * u * p[0].x + 2 * t * u * p[1].x + t * t * p[2].x,
+			u * u * p[0].y + 2 * t * u * p[1].y + t * t * p[2].y));
+	}
+}
+
+static void convex_append_cubic(GArray *pts, const graphene_point_t *p)
+{
+	for (int i = 1; i <= 4; i++) {
+		float t = i / 4.f, u = 1.f - t;
+		g_array_append_val(pts, GRAPHENE_POINT_INIT(
+			u * u * u * p[0].x + 3 * t * u * u * p[1].x + 3 * t * t * u * p[2].x + t * t * t * p[3].x,
+			u * u * u * p[0].y + 3 * t * u * u * p[1].y + 3 * t * t * u * p[2].y + t * t * t * p[3].y));
+	}
+}
+
+static void convex_append_conic(GArray *pts, const graphene_point_t *p, float w)
+{
+	for (int i = 1; i <= 4; i++) {
+		float t = i / 4.f, u = 1.f - t;
+		float den = u * u + 2 * w * t * u + t * t;
+		g_array_append_val(pts, GRAPHENE_POINT_INIT(
+			(u * u * p[0].x + 2 * w * t * u * p[1].x + t * t * p[2].x) / den,
+			(u * u * p[0].y + 2 * w * t * u * p[1].y + t * t * p[2].y) / den));
+	}
+}
+
+static gboolean path_foreach_convex(GskPathOperation op, const graphene_point_t *pts, gsize n_pts, float weight, gpointer user_data)
+{
+	struct path_convex_data *d = user_data;
+	(void) n_pts;
+	switch (op) {
+	case GSK_PATH_MOVE:
+		if (d->pts->len && !convex_check_contour(d->pts)) {
+			d->convex = FALSE;
+			return FALSE;                /* stop the walk */
+		}
+		g_array_set_size(d->pts, 0);
+		g_array_append_val(d->pts, pts[0]);
+		break;
+	case GSK_PATH_LINE:
+		g_array_append_val(d->pts, pts[1]);
+		break;
+	case GSK_PATH_QUAD:
+		convex_append_quad(d->pts, pts);
+		break;
+	case GSK_PATH_CUBIC:
+		convex_append_cubic(d->pts, pts);
+		break;
+	case GSK_PATH_CONIC:
+		convex_append_conic(d->pts, pts, weight);
+		break;
+	case GSK_PATH_CLOSE:
+		/* the wrap-around edges in convex_check_contour close the contour */
+		break;
+	}
+	return TRUE;
+}
+
+JNIEXPORT jboolean JNICALL Java_android_graphics_Path_native_1is_1convex(JNIEnv *env, jclass this, jlong path_ptr)
+{
+	struct path_convex_data d = {
+		.pts = g_array_new(FALSE, FALSE, sizeof(graphene_point_t)),
+		.convex = TRUE,
+	};
+	gsk_path_foreach(_PTR(path_ptr),
+	                 GSK_PATH_FOREACH_ALLOW_QUAD | GSK_PATH_FOREACH_ALLOW_CUBIC | GSK_PATH_FOREACH_ALLOW_CONIC,
+	                 path_foreach_convex, &d);
+	if (d.convex && d.pts->len)
+		d.convex = convex_check_contour(d.pts);
+	g_array_free(d.pts, TRUE);
+	return d.convex;
+}
+
 JNIEXPORT jboolean JNICALL Java_android_graphics_Path_native_1contains(JNIEnv *env, jclass class, jlong path_ptr, jint fill_rule, jboolean inverse, jfloat x, jfloat y)
 {
 	return gsk_path_in_fill(_PTR(path_ptr), &GRAPHENE_POINT_INIT(x, y), fill_rule) ^ inverse;

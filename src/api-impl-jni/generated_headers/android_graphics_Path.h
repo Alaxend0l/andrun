@@ -161,6 +161,14 @@ JNIEXPORT void JNICALL Java_android_graphics_Path_native_1get_1bounds
 
 /*
  * Class:     android_graphics_Path
+ * Method:    native_is_convex
+ * Signature: (J)Z
+ */
+JNIEXPORT jboolean JNICALL Java_android_graphics_Path_native_1is_1convex
+  (JNIEnv *, jclass, jlong);
+
+/*
+ * Class:     android_graphics_Path
  * Method:    native_transform
  * Signature: (JJ)J
  */
