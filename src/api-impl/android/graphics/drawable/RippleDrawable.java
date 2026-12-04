@@ -37,7 +37,11 @@ public class RippleDrawable extends LayerDrawable {
 		final ChildDrawable[] array = mLayerState.mChildren;
 		final int N = mLayerState.mNum;
 		for (int i = 0; i < N; i++) {
-			if (array[i].mId != R.id.mask)
+			/* LayerDrawable.inflate may leave id-only <item> placeholder
+			 * layers with a null mDrawable (AnkiDroid study screen, run
+			 * anki-nl6: NPE @ RippleDrawable.draw line 41); AOSP skips
+			 * them when drawing. */
+			if (array[i].mId != R.id.mask && array[i].mDrawable != null)
 				array[i].mDrawable.draw(canvas);
 		}
 	}
