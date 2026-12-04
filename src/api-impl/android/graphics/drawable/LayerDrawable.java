@@ -163,15 +163,26 @@ public class LayerDrawable extends Drawable implements Drawable.Callback {
 			} else {
 				while ((type = parser.next()) == XmlPullParser.TEXT) {
 				}
-				if (type != XmlPullParser.START_TAG) {
+				if (type == XmlPullParser.END_TAG) {
+					/* Android 9+ accepts <item android:id="@+id/..."/> with no
+					 * 'drawable' attribute and no child tag as an empty
+					 * placeholder layer, so setDrawableByState()/layer indices
+					 * address it later.  AOSP 7.1's stricter throw broke
+					 * AnkiDroid's study-screen layer-list (res/7M.xml line 8)
+					 * under the fork: XmlPullParserException @
+					 * LayerDrawable.inflate when a deck row is clicked. */
+					dr = null;
+				} else if (type != XmlPullParser.START_TAG) {
 					throw new XmlPullParserException(parser.getPositionDescription() + ": <item> tag requires a 'drawable' attribute or "
 					                                 + "child tag defining a drawable");
+				} else {
+					dr = Drawable.createFromXmlInner(r, parser, attrs, theme);
 				}
-				dr = Drawable.createFromXmlInner(r, parser, attrs, theme);
 			}
 
-			if (dr != null)
-				addLayer(dr, id, left, top, right, bottom);
+			/* addLayer even when dr == null: the layer must keep its index/id
+			 * slot (AOSP behavior for placeholder layers). */
+			addLayer(dr, id, left, top, right, bottom);
 		}
 
 		ensurePadding();
@@ -214,7 +225,11 @@ public class LayerDrawable extends Drawable implements Drawable.Callback {
 		st.mNum++;
 		st.mHaveStateful = false; // isStateful() depends on the layers
 
-		layer.setCallback(this);
+		/* Placeholder <item> layers carry a null drawable (AOSP guards
+		 * setCallback for them). */
+		if (layer != null) {
+			layer.setCallback(this);
+		}
 	}
 
 	/**
@@ -361,7 +376,9 @@ public class LayerDrawable extends Drawable implements Drawable.Callback {
 		final ChildDrawable[] array = mLayerState.mChildren;
 		final int N = mLayerState.mNum;
 		for (int i = 0; i < N; i++) {
-			array[i].mDrawable.draw(canvas);
+			if (array[i].mDrawable != null) {
+				array[i].mDrawable.draw(canvas);
+			}
 		}
 	}
 
@@ -397,7 +414,9 @@ public class LayerDrawable extends Drawable implements Drawable.Callback {
 		final ChildDrawable[] array = mLayerState.mChildren;
 		final int N = mLayerState.mNum;
 		for (int i = 0; i < N; i++) {
-			array[i].mDrawable.setVisible(visible, restart);
+			if (array[i].mDrawable != null) {
+				array[i].mDrawable.setVisible(visible, restart);
+			}
 		}
 		return changed;
 	}
@@ -416,14 +435,16 @@ public class LayerDrawable extends Drawable implements Drawable.Callback {
 		final ChildDrawable[] array = mLayerState.mChildren;
 		final int N = mLayerState.mNum;
 		for (int i = 0; i < N; i++) {
-			array[i].mDrawable.setAlpha(alpha);
+			if (array[i].mDrawable != null) {
+				array[i].mDrawable.setAlpha(alpha);
+			}
 		}
 	}
 
 	@Override
 	public int getAlpha() {
 		final ChildDrawable[] array = mLayerState.mChildren;
-		if (mLayerState.mNum > 0) {
+		if (mLayerState.mNum > 0 && array[0].mDrawable != null) {
 			// All layers should have the same alpha set on them - just return the first one
 			return array[0].mDrawable.getAlpha();
 		} else {
@@ -439,7 +460,9 @@ public class LayerDrawable extends Drawable implements Drawable.Callback {
 		final ChildDrawable[] array = mLayerState.mChildren;
 		final int N = mLayerState.mNum;
 		for (int i = 0; i < N; i++) {
-			array[i].mDrawable.setColorFilter(cf);
+			if (array[i].mDrawable != null) {
+				array[i].mDrawable.setColorFilter(cf);
+			}
 		}
 	}
 
@@ -449,7 +472,9 @@ public class LayerDrawable extends Drawable implements Drawable.Callback {
 		final ChildDrawable[] array = mLayerState.mChildren;
 		final int N = mLayerState.mNum;
 		for (int i = 0; i < N; i++) {
-			array[i].mDrawable.setTintList(tint);
+			if (array[i].mDrawable != null) {
+				array[i].mDrawable.setTintList(tint);
+			}
 		}
 	}
 
@@ -459,7 +484,9 @@ public class LayerDrawable extends Drawable implements Drawable.Callback {
 		final ChildDrawable[] array = mLayerState.mChildren;
 		final int N = mLayerState.mNum;
 		for (int i = 0; i < N; i++) {
-			array[i].mDrawable.setTintMode(tintMode);
+			if (array[i].mDrawable != null) {
+				array[i].mDrawable.setTintMode(tintMode);
+			}
 		}
 	}
 
@@ -518,6 +545,11 @@ public class LayerDrawable extends Drawable implements Drawable.Callback {
 		boolean changed = false;
 		for (int i = 0; i < N; i++) {
 			final ChildDrawable r = array[i];
+			if (r.mDrawable == null) {
+				// Placeholder <item> (id only): keep its index slot, nothing to
+				// propagate (AOSP null-layer guards).
+				continue;
+			}
 			if (r.mDrawable.setState(state)) {
 				changed = true;
 			}
@@ -559,10 +591,12 @@ public class LayerDrawable extends Drawable implements Drawable.Callback {
 		int padL = 0, padT = 0, padR = 0, padB = 0;
 		for (int i = 0; i < N; i++) {
 			final ChildDrawable r = array[i];
-			r.mDrawable.setBounds(bounds.left + r.mInsetL + padL,
-			                      bounds.top + r.mInsetT + padT,
-			                      bounds.right - r.mInsetR - padR,
-			                      bounds.bottom - r.mInsetB - padB);
+			if (r.mDrawable != null) {
+				r.mDrawable.setBounds(bounds.left + r.mInsetL + padL,
+				                      bounds.top + r.mInsetT + padT,
+				                      bounds.right - r.mInsetR - padR,
+				                      bounds.bottom - r.mInsetB - padB);
+			}
 			padL += mPaddingL[i];
 			padR += mPaddingR[i];
 			padT += mPaddingT[i];
@@ -578,9 +612,11 @@ public class LayerDrawable extends Drawable implements Drawable.Callback {
 		int padL = 0, padR = 0;
 		for (int i = 0; i < N; i++) {
 			final ChildDrawable r = array[i];
-			int w = r.mDrawable.getIntrinsicWidth() + r.mInsetL + r.mInsetR + padL + padR;
-			if (w > width) {
-				width = w;
+			if (r.mDrawable != null) {
+				int w = r.mDrawable.getIntrinsicWidth() + r.mInsetL + r.mInsetR + padL + padR;
+				if (w > width) {
+					width = w;
+				}
 			}
 			padL += mPaddingL[i];
 			padR += mPaddingR[i];
@@ -596,9 +632,11 @@ public class LayerDrawable extends Drawable implements Drawable.Callback {
 		int padT = 0, padB = 0;
 		for (int i = 0; i < N; i++) {
 			final ChildDrawable r = array[i];
-			int h = r.mDrawable.getIntrinsicHeight() + r.mInsetT + r.mInsetB + +padT + padB;
-			if (h > height) {
-				height = h;
+			if (r.mDrawable != null) {
+				int h = r.mDrawable.getIntrinsicHeight() + r.mInsetT + r.mInsetB + +padT + padB;
+				if (h > height) {
+					height = h;
+				}
 			}
 			padT += mPaddingT[i];
 			padB += mPaddingB[i];
@@ -607,6 +645,10 @@ public class LayerDrawable extends Drawable implements Drawable.Callback {
 	}
 
 	private boolean reapplyPadding(int i, ChildDrawable r) {
+		if (r.mDrawable == null) {
+			// Placeholder <item>: no padding to reapply (AOSP).
+			return false;
+		}
 		final Rect rect = mTmpRect;
 		r.mDrawable.getPadding(rect);
 		if (rect.left != mPaddingL[i] || rect.top != mPaddingT[i]
@@ -647,7 +689,9 @@ public class LayerDrawable extends Drawable implements Drawable.Callback {
 			final ChildDrawable[] array = mLayerState.mChildren;
 			final int N = mLayerState.mNum;
 			for (int i = 0; i < N; i++) {
-				array[i].mDrawable.mutate();
+				if (array[i].mDrawable != null) {
+					array[i].mDrawable.mutate();
+				}
 			}
 			mMutated = true;
 		}
@@ -713,12 +757,14 @@ public class LayerDrawable extends Drawable implements Drawable.Callback {
 				for (int i = 0; i < N; i++) {
 					final ChildDrawable r = mChildren[i] = new ChildDrawable();
 					final ChildDrawable or = origChildDrawable[i];
-					if (res != null) {
-						r.mDrawable = or.mDrawable.getConstantState().newDrawable(res);
-					} else {
-						r.mDrawable = or.mDrawable.getConstantState().newDrawable();
+					if (or.mDrawable != null) {
+						if (res != null) {
+							r.mDrawable = or.mDrawable.getConstantState().newDrawable(res);
+						} else {
+							r.mDrawable = or.mDrawable.getConstantState().newDrawable();
+						}
+						r.mDrawable.setCallback(owner);
 					}
-					r.mDrawable.setCallback(owner);
 					//r.mDrawable.setLayoutDirection(or.mDrawable.getLayoutDirection());
 					r.mInsetL = or.mInsetL;
 					r.mInsetT = or.mInsetT;
@@ -762,7 +808,7 @@ public class LayerDrawable extends Drawable implements Drawable.Callback {
 			boolean stateful = false;
 			final int N = mNum;
 			for (int i = 0; i < N; i++) {
-				if (mChildren[i].mDrawable.isStateful()) {
+				if (mChildren[i].mDrawable != null && mChildren[i].mDrawable.isStateful()) {
 					stateful = true;
 					break;
 				}
