@@ -34,6 +34,13 @@ public class AlertDialog extends Dialog implements DialogInterface {
 		nativeSetMessage(nativePtr, String.valueOf(message));
 	}
 
+	/* AOSP AlertController.setMessage(int) resolves the resource id and
+	 * delegates to the CharSequence overload (like the Builder's int
+	 * setTitle above). */
+	public void setMessage(int messageId) {
+		setMessage(getContext().getText(messageId));
+	}
+
 	public void setButton(int whichButton, CharSequence text, OnClickListener listener) {
 		Button button = getButton(whichButton);
 		button.setText(text);

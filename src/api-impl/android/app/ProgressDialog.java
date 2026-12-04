@@ -33,6 +33,20 @@ public class ProgressDialog extends AlertDialog {
 	}
 
 	public static ProgressDialog show(Context context, CharSequence title, CharSequence message, boolean indeterminate, boolean cancelable, OnCancelListener cancelListener) {
-		return new ProgressDialog(context);
+		/* AOSP (ProgressDialog.show): build the dialog, apply title/message,
+		 * setIndeterminate/setCancelable/setOnCancelListener, show() it, and
+		 * return the visible instance. setIndeterminate/setProgressStyle/
+		 * setProgress/setMax are fork stubs (no GTK spinner wiring), but the
+		 * dialog itself displays with its text like any AlertDialog. */
+		ProgressDialog dialog = new ProgressDialog(context);
+		if (title != null)
+			dialog.setTitle(title);
+		dialog.setMessage(message);
+		dialog.setIndeterminate(indeterminate);
+		dialog.setCancelable(cancelable);
+		if (cancelListener != null)
+			dialog.setOnCancelListener(cancelListener);
+		dialog.show();
+		return dialog;
 	}
 }
