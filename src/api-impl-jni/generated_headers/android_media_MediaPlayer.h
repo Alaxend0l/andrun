@@ -41,22 +41,6 @@ JNIEXPORT void JNICALL Java_android_media_MediaPlayer_native_1start
 
 /*
  * Class:     android_media_MediaPlayer
- * Method:    native_getDuration
- * Signature: (J)I
- */
-JNIEXPORT jint JNICALL Java_android_media_MediaPlayer_native_1getDuration
-  (JNIEnv *, jclass, jlong);
-
-/*
- * Class:     android_media_MediaPlayer
- * Method:    native_getCurrentPosition
- * Signature: (J)I
- */
-JNIEXPORT jint JNICALL Java_android_media_MediaPlayer_native_1getCurrentPosition
-  (JNIEnv *, jclass, jlong);
-
-/*
- * Class:     android_media_MediaPlayer
  * Method:    native_stop
  * Signature: (J)V
  */
@@ -109,6 +93,22 @@ JNIEXPORT void JNICALL Java_android_media_MediaPlayer_native_1setLooping
  * Signature: (J)V
  */
 JNIEXPORT void JNICALL Java_android_media_MediaPlayer_native_1release
+  (JNIEnv *, jclass, jlong);
+
+/*
+ * Class:     android_media_MediaPlayer
+ * Method:    native_getDuration
+ * Signature: (J)I
+ */
+JNIEXPORT jint JNICALL Java_android_media_MediaPlayer_native_1getDuration
+  (JNIEnv *, jclass, jlong);
+
+/*
+ * Class:     android_media_MediaPlayer
+ * Method:    native_getCurrentPosition
+ * Signature: (J)I
+ */
+JNIEXPORT jint JNICALL Java_android_media_MediaPlayer_native_1getCurrentPosition
   (JNIEnv *, jclass, jlong);
 
 #ifdef __cplusplus

@@ -139,6 +139,14 @@ JNIEXPORT jint JNICALL Java_android_os_Process_getGidForName
 
 /*
  * Class:     android_os_Process
+ * Method:    setThreadPriority
+ * Signature: (II)V
+ */
+JNIEXPORT void JNICALL Java_android_os_Process_setThreadPriority__II
+  (JNIEnv *, jclass, jint, jint);
+
+/*
+ * Class:     android_os_Process
  * Method:    setCanSelfBackground
  * Signature: (Z)V
  */
@@ -171,26 +179,18 @@ JNIEXPORT jint JNICALL Java_android_os_Process_getProcessGroup
 
 /*
  * Class:     android_os_Process
- * Method:    getThreadPriority
- * Signature: (I)I
- */
-JNIEXPORT jint JNICALL Java_android_os_Process_getThreadPriority
-  (JNIEnv *, jclass, jint);
-
-/*
- * Class:     android_os_Process
- * Method:    setThreadPriority
- * Signature: (II)V
- */
-JNIEXPORT void JNICALL Java_android_os_Process_setThreadPriority__II
-  (JNIEnv *, jclass, jint, jint);
-
-/*
- * Class:     android_os_Process
  * Method:    setThreadPriority
  * Signature: (I)V
  */
 JNIEXPORT void JNICALL Java_android_os_Process_setThreadPriority__I
+  (JNIEnv *, jclass, jint);
+
+/*
+ * Class:     android_os_Process
+ * Method:    getThreadPriority
+ * Signature: (I)I
+ */
+JNIEXPORT jint JNICALL Java_android_os_Process_getThreadPriority
   (JNIEnv *, jclass, jint);
 
 /*

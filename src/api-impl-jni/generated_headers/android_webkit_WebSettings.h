@@ -7,6 +7,36 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+#undef android_webkit_WebSettings_LOAD_DEFAULT
+#define android_webkit_WebSettings_LOAD_DEFAULT -1L
+#undef android_webkit_WebSettings_LOAD_NORMAL
+#define android_webkit_WebSettings_LOAD_NORMAL 0L
+#undef android_webkit_WebSettings_LOAD_CACHE_ELSE_NETWORK
+#define android_webkit_WebSettings_LOAD_CACHE_ELSE_NETWORK 1L
+#undef android_webkit_WebSettings_LOAD_NO_CACHE
+#define android_webkit_WebSettings_LOAD_NO_CACHE 2L
+#undef android_webkit_WebSettings_LOAD_CACHE_ONLY
+#define android_webkit_WebSettings_LOAD_CACHE_ONLY 3L
+#undef android_webkit_WebSettings_MIXED_CONTENT_ALWAYS_ALLOW
+#define android_webkit_WebSettings_MIXED_CONTENT_ALWAYS_ALLOW 0L
+#undef android_webkit_WebSettings_MIXED_CONTENT_NEVER_ALLOW
+#define android_webkit_WebSettings_MIXED_CONTENT_NEVER_ALLOW 1L
+#undef android_webkit_WebSettings_MIXED_CONTENT_COMPATIBILITY_MODE
+#define android_webkit_WebSettings_MIXED_CONTENT_COMPATIBILITY_MODE 2L
+#undef android_webkit_WebSettings_MENU_ITEM_NONE
+#define android_webkit_WebSettings_MENU_ITEM_NONE 0L
+#undef android_webkit_WebSettings_MENU_ITEM_SHARE
+#define android_webkit_WebSettings_MENU_ITEM_SHARE 1L
+#undef android_webkit_WebSettings_MENU_ITEM_WEB_SEARCH
+#define android_webkit_WebSettings_MENU_ITEM_WEB_SEARCH 2L
+#undef android_webkit_WebSettings_MENU_ITEM_PROCESS_TEXT
+#define android_webkit_WebSettings_MENU_ITEM_PROCESS_TEXT 4L
+#undef android_webkit_WebSettings_FORCE_DARK_OFF
+#define android_webkit_WebSettings_FORCE_DARK_OFF 0L
+#undef android_webkit_WebSettings_FORCE_DARK_AUTO
+#define android_webkit_WebSettings_FORCE_DARK_AUTO 1L
+#undef android_webkit_WebSettings_FORCE_DARK_ON
+#define android_webkit_WebSettings_FORCE_DARK_ON 2L
 /*
  * Class:     android_webkit_WebSettings
  * Method:    default_user_agent
@@ -92,7 +122,7 @@ JNIEXPORT void JNICALL Java_android_webkit_WebSettings_native_1set_1allow_1file_
  * Method:    native_set_app_cache_enabled
  * Signature: (JZ)V
  */
-JNIEXPORT void JNICALL Java_android_webkit_WebSettings_native_1set_1app_cache_enabled
+JNIEXPORT void JNICALL Java_android_webkit_WebSettings_native_1set_1app_1cache_1enabled
   (JNIEnv *, jobject, jlong, jboolean);
 
 #ifdef __cplusplus
