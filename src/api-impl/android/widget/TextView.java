@@ -733,7 +733,18 @@ public class TextView extends View {
 
 	public void setLinkTextColor(int color) {}
 
-	public void setCustomSelectionActionModeCallback(ActionMode.Callback actionModeCallback) {}
+	/* AOSP stores it (mCustomSelectionActionModeCallback) for the
+	 * selection ActionMode to consult; the fork dropped the value.
+	 * ActionMode creation itself is the D23-adjacent follow-up. */
+	private ActionMode.Callback customSelectionActionModeCallback;
+
+	public void setCustomSelectionActionModeCallback(ActionMode.Callback actionModeCallback) {
+		customSelectionActionModeCallback = actionModeCallback;
+	}
+
+	public ActionMode.Callback getCustomSelectionActionModeCallback() {
+		return customSelectionActionModeCallback;
+	}
 
 	public int getExtendedPaddingTop() { return 0; }
 

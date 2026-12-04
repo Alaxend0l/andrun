@@ -20,6 +20,11 @@ public interface WindowManager {
 
 		public float screenBrightness = -1;
 		public int softInputMode;
+		/* AOSP LayoutParams fields the fork was missing; Window.
+		 * setGravity/setDimAmount write them (GRATITY_UNSET / dim 1.0
+		 * defaults as in AOSP). */
+		public int gravity = -10000;   // Gravity.UNSIET
+		public float dimAmount = 1.0f;
 		public int x;
 		public int y;
 		public int windowAnimations;

@@ -203,9 +203,33 @@ public class Window {
 
 	public void takeSurface(SurfaceHolder.Callback2 callback) {}
 
-	public void setStatusBarColor(int color) {}
+	/* AOSP PhoneWindow keeps these on the window attributes/decor:
+	 * the fork's getters returned hard-coded 0xFFFF0000 (red!) and
+	 * 0xFF888888 no matter what was set (kind=empty setters). Stored
+	 * now; AOSP's default is the semi-transparent 0x01000000
+	 * ("user") placeholder. **gap: ATL has no status/nav bar to
+	 * paint** (host decorations), so the value round-trips without
+	 * being drawn (D26). */
+	private int statusBarColor = 0x01000000;
+	private int navigationBarColor = 0x01000000;
+	private boolean decorFitsSystemWindows = true;   // AOSP default
+	private boolean statusBarContrastEnforced = true;
+	private boolean navigationBarContrastEnforced = true;
+	private Transition enterTransition;
+	private Transition exitTransition;
+	private Transition returnTransition;
+	private Transition sharedElementEnterTransition;
+	private Transition sharedElementReturnTransition;
+	private Transition sharedElementExitTransition;
+	private Transition sharedElementReenterTransition;
 
-	public void setNavigationBarColor(int color) {}
+	public void setStatusBarColor(int color) {
+		statusBarColor = color;
+	}
+
+	public void setNavigationBarColor(int color) {
+		navigationBarColor = color;
+	}
 
 	public void setFormat(int format) {}
 
@@ -219,17 +243,23 @@ public class Window {
 		return new WindowManagerImpl();
 	}
 
-	public void setSoftInputMode(int dummy) {}
+	/* AOSP writes mAttributes.softInputMode / params.gravity on the
+	 * window attributes; the layout params here are the fork's
+	 * equivalent, so the values are stored on them (round-trip for
+	 * apps reading their own window config back). */
+	public void setSoftInputMode(int dummy) {
+		params.softInputMode = dummy;
+	}
 
 	public int getNavigationBarColor() {
-		return 0xFF888888; // gray
+		return navigationBarColor;
 	}
 
 	public void setBackgroundDrawableResource(int resId) {
 		setBackgroundDrawable(context.getDrawable(resId));
 	}
 
-	public int getStatusBarColor() { return 0xFFFF0000; }
+	public int getStatusBarColor() { return statusBarColor; }
 
 	public Context getContext() {
 		return context;
@@ -260,49 +290,103 @@ public class Window {
 		set_title(native_window, title != null ? title.toString() : context.getPackageName());
 	}
 
+	/* AOSP returns the Transition the app set (null when unset); the
+	 * fork handed out a fresh empty object on every call, so identity
+	 * checks and get+configure patterns got a throwaway. */
 	public Transition getSharedElementEnterTransition() {
-		return new Transition();
+		return sharedElementEnterTransition;
 	}
 
-	public void setSharedElementExitTransition(Transition transition) {}
+	public void setSharedElementExitTransition(Transition transition) {
+		sharedElementExitTransition = transition;
+	}
 
-	public void setSharedElementReenterTransition(Transition transition) {}
+	public void setSharedElementReenterTransition(Transition transition) {
+		sharedElementReenterTransition = transition;
+	}
 
-	public void setSharedElementReturnTransition(Transition transition) {}
+	public void setSharedElementReturnTransition(Transition transition) {
+		sharedElementReturnTransition = transition;
+	}
 
 	public Transition getSharedElementExitTransition() {
-		return new Transition();
+		return sharedElementExitTransition;
 	}
 
 	public Transition getSharedElementReenterTransition() {
-		return new Transition();
+		return sharedElementReenterTransition;
 	}
 
-	public void setReturnTransition(Transition transition) {}
+	public void setExitTransition(Transition transition) {
+		exitTransition = transition;
+	}
 
-	public void setEnterTransition(Transition transition) {}
+	public void setReturnTransition(Transition transition) {
+		returnTransition = transition;
+	}
 
-	public void setGravity(int gravity) {}
+	public void setEnterTransition(Transition transition) {
+		enterTransition = transition;
+	}
 
-	public void setDecorFitsSystemWindows(boolean fits) {}
+	/* AOSP writes params.gravity on the window attributes; the fork's
+	 * LayoutParams are the equivalent storage (no getGravity getter
+	 * in AOSP Window; layout itself stays GTK-side). */
+	public void setGravity(int gravity) {
+		params.gravity = gravity;
+	}
+
+	public void setDecorFitsSystemWindows(boolean fits) {
+		decorFitsSystemWindows = fits;
+	}
 
 	public WindowInsetsController getInsetsController() {
 		return new InsetsController();
 	}
 
-	public void setStatusBarContrastEnforced(boolean enforced) {}
-
-	public void setNavigationBarContrastEnforced(boolean enforced) {}
-
-	public void setSharedElementEnterTransition(Transition transition) {}
-
-	public Transition getEnterTransition() {
-		return null;
+	public void setStatusBarContrastEnforced(boolean enforced) {
+		statusBarContrastEnforced = enforced;
 	}
 
-	public void setWindowAnimations(int resId) {}
+	/* AOSP keeps the enforced flags and the enter/exit/shared-element
+	 * Transitions on the Window and returns the same objects back;
+	 * the setters were empty and the getters constants. */
+	public void setNavigationBarContrastEnforced(boolean enforced) {
+		navigationBarContrastEnforced = enforced;
+	}
 
-	public void setDimAmount(float dimAmount) {}
+	public void setSharedElementEnterTransition(Transition transition) {
+		sharedElementEnterTransition = transition;
+	}
+
+	/* AOSP returns the Transition the app set (null when unset), not a
+	 * fresh object. */
+	public Transition getEnterTransition() {
+		return enterTransition;
+	}
+
+	public Transition getExitTransition() {
+		return exitTransition;
+	}
+
+	public Transition getReturnTransition() {
+		return returnTransition;
+	}
+
+	public Transition getSharedElementReturnTransition() {
+		return sharedElementReturnTransition;
+	}
+
+	/* AOSP keeps both on the window attributes (mAttributes.
+	 * windowAnimations / mAttributes.dimAmount); the fork's
+	 * LayoutParams are the equivalent storage. */
+	public void setWindowAnimations(int resId) {
+		params.windowAnimations = resId;
+	}
+
+	public void setDimAmount(float dimAmount) {
+		params.dimAmount = dimAmount;
+	}
 
 	/* Close-on-touch-outside (queue item 289): AOSP keeps it on the
 	 * window (mCloseOnTouchOutside, default false) for its decor's
