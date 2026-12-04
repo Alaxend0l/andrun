@@ -5,12 +5,24 @@ import java.io.IOException;
 
 public final class Debug {
 	public static class MemoryInfo {
+		/* AOSP MemoryInfo carries the dalvik/native/other PSS fields and
+		 * getTotalPss() sums them. ATL measures its own process: the
+		 * real /proc/self/statm resident size (RSS in KB) fills the
+		 * fields -- **approximation: split PSS would need
+		 * /proc/self/smaps**; RSS is the standard upper bound OOM
+		 * heuristics compare against. */
+		public int dalvikPss;
+		public int nativePss;
+		public int otherPss;
+
 		public int getTotalPss() {
-			return 0;
+			return dalvikPss + nativePss + otherPss;
 		}
 
+		/* AOSP returns null for stats it has no value for (the fork
+		 * returned a 'fixme' string). */
 		public String getMemoryStat(String statName) {
-			return "fixme getMemoryStat";
+			return null;
 		}
 	}
 
@@ -57,7 +69,28 @@ public final class Debug {
 		return VMDebug.threadCpuTimeNanos();
 	}
 
-	public static void getMemoryInfo(MemoryInfo memoryInfo) {}
+	/* /proc/self/statm field 2 (resident pages) * 4 KiB / 1024 = KB. */
+	private static int selfRssKb() {
+		try (java.io.BufferedReader r = new java.io.BufferedReader(
+				new java.io.FileReader("/proc/self/statm"))) {
+			String line = r.readLine();
+			if (line != null) {
+				String[] f = line.trim().split("\\s+");
+				if (f.length >= 2)
+					return (int) (Long.parseLong(f[1]) * 4);
+			}
+		} catch (java.io.IOException | NumberFormatException e) {
+			/* unreadable procfs: report 0 rather than fail. */
+		}
+		return 0;
+	}
+
+	/* AOSP fills the whole struct from the activity manager; ATL measures
+	 * the running process and reports its RSS in the 'other' bucket
+	 * (the Dalvik heap lives inside it; no ART split is available). */
+	public static void getMemoryInfo(MemoryInfo memoryInfo) {
+		memoryInfo.otherPss = selfRssKb();
+	}
 
 	public static void stopAllocCounting() {}
 

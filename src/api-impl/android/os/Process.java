@@ -506,10 +506,8 @@ public class Process {
 	 * not have permission to modify the given thread, or to use the given
 	 * priority.
 	 */
-	public static final /*native*/ void setThreadPriority(int tid, int priority)
-	    throws IllegalArgumentException, SecurityException {
-		// TODO - this is clearly not critical
-	}
+	public static final native void setThreadPriority(int tid, int priority)
+	    throws IllegalArgumentException, SecurityException;
 
 	/**
 	 * Call with 'false' to cause future calls to {@link #setThreadPriority(int)} to
@@ -581,8 +579,8 @@ public class Process {
 	 *
 	 * @see #setThreadPriority(int, int)
 	 */
-	public static final /*native*/ void setThreadPriority(int priority)
-	    throws IllegalArgumentException, SecurityException {}
+	public static final native void setThreadPriority(int priority)
+	    throws IllegalArgumentException, SecurityException;
 
 	/**
 	 * Return the current priority of a thread, based on Linux priorities.
