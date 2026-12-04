@@ -18,10 +18,32 @@ public class Paint {
 	public static final int AUTO_HINTING_TEXT_FLAG = (1 << 11);
 	public static final int VERTICAL_TEXT_FLAG = (1 << 12);
 
+	/* AOSP Paint.HINTING_* (the getHinting()/setHinting() enum, public since
+	 * API 21); the fork declared neither the constants nor the state. */
+	public static final int HINTING_AUTO = 0;
+	public static final int HINTING_ON = 1;
+	public static final int HINTING_OFF = 2;
+
 	public long paint; // native paint
 	private Xfermode xfermode;
 	private Shader shader;
 	private Typeface typeface;
+
+	/* AOSP keeps these as plain Java state on the Paint (mFlags, mHinting,
+	 * mStrokeMiter, mTextScaleX, mTextSkewX, mPathEffect, shadow-layer
+	 * radius); drawing here goes through the native Gsk paint, but apps
+	 * round-trip setter -> getter (getFlags() above all), so the values
+	 * must be stored instead of returning constants. Defaults mirror AOSP:
+	 * flags 0 (anti-alias off), miter 4.0, textScaleX 1.0, skewX 0.0,
+	 * hinting HINTING_AUTO, no shadow layer. */
+	private int atl_flags = 0;
+	private int atl_hinting = HINTING_AUTO;
+	private float atl_stroke_miter = 4.0f;
+	private float atl_text_scale_x = 1.0f;
+	private float atl_text_skew_x = 0.0f;
+	private PathEffect atl_path_effect;
+	private float atl_shadow_radius = 0.0f;
+	private String atl_font_variation_settings;
 	private Align align = Align.CENTER;
 	private ColorFilter color_filter;
 
@@ -65,14 +87,52 @@ public class Paint {
 	}
 
 	public void setAntiAlias(boolean aa) {
+		atl_flags = aa ? (atl_flags | ANTI_ALIAS_FLAG) : (atl_flags & ~ANTI_ALIAS_FLAG);
 	}
 
 	public boolean isAntiAlias() {
+		return (atl_flags & ANTI_ALIAS_FLAG) != 0;
+	}
+
+	/* AOSP parses the "tag value, tag value" grammar (4-letter axis tag or
+	 * numeric axis id, then a float), returns false leaving the settings
+	 * unchanged on malformed input, and null clears them. */
+	public boolean setFontVariationSettings(String fvs) {
+		if (fvs == null) {
+			atl_font_variation_settings = null;
+			return true;
+		}
+		for (String part : fvs.split(",")) {
+			String[] kv = part.trim().split("\\s+");
+			if (kv.length != 2)
+				return false;
+			boolean tag_ok = kv[0].length() == 4;
+			for (int i = 0; i < kv[0].length(); i++) {
+				char c = kv[0].charAt(i);
+				if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')))
+					tag_ok = false;
+			}
+			if (!tag_ok) {
+				try {
+					Integer.parseInt(kv[0]);
+				} catch (NumberFormatException e) {
+					return false;
+				}
+			}
+			try {
+				Float.parseFloat(kv[1]);
+			} catch (NumberFormatException e) {
+				return false;
+			}
+		}
+		atl_font_variation_settings = fvs;
 		return true;
 	}
 
-	public boolean setFontVariationSettings(String fvs) {
-		return true;
+	/* AOSP Paint.getFontVariationSettings() (API 26): the last accepted
+	 * string, or null when never set / cleared. */
+	public String getFontVariationSettings() {
+		return atl_font_variation_settings;
 	}
 
 	public void setStrokeWidth(float width) {
@@ -99,11 +159,14 @@ public class Paint {
 		native_get_text_bounds(paint, text.substring(start, end), bounds);
 		return bounds.width();
 	}
-	public void setFilterBitmap(boolean filter) {}
+	public void setFilterBitmap(boolean filter) {
+		atl_flags = filter ? (atl_flags | FILTER_BITMAP_FLAG) : (atl_flags & ~FILTER_BITMAP_FLAG);
+	}
 
 	public void setFlags(int flags) {
-		if ((flags & ANTI_ALIAS_FLAG) != 0)
-			setAntiAlias(true);
+		/* AOSP replaces the whole flag word; the previous body only ever
+		 * turned anti-aliasing on. */
+		atl_flags = flags;
 	}
 
 	public void setStyle(Style style) {
@@ -207,36 +270,48 @@ public class Paint {
 		}
 	}
 
-	public /*native*/ int getFlags() { return 0; }
+	public /*native*/ int getFlags() { return atl_flags; }
 
-	public /*native*/ int getHinting() { return 0; }
-	public /*native*/ void setHinting(int mode) {}
+	public /*native*/ int getHinting() { return atl_hinting; }
+	public /*native*/ void setHinting(int mode) { atl_hinting = mode; }
 
-	public /*native*/ void setDither(boolean dither) {}
+	public /*native*/ void setDither(boolean dither) {
+		atl_flags = dither ? (atl_flags | DITHER_FLAG) : (atl_flags & ~DITHER_FLAG);
+	}
 	public boolean isDither() {
-		return false;
+		return (atl_flags & DITHER_FLAG) != 0;
 	}
 
-	public /*native*/ void setLinearText(boolean linearText) {}
-	public /*native*/ void setSubpixelText(boolean subpixelText) {}
-	public /*native*/ void setUnderlineText(boolean underlineText) {}
-	public /*native*/ void setStrikeThruText(boolean strikeThruText) {}
-	public /*native*/ void setFakeBoldText(boolean fakeBoldText) {}
+	public /*native*/ void setLinearText(boolean linearText) {
+		atl_flags = linearText ? (atl_flags | LINEAR_TEXT_FLAG) : (atl_flags & ~LINEAR_TEXT_FLAG);
+	}
+	public /*native*/ void setSubpixelText(boolean subpixelText) {
+		atl_flags = subpixelText ? (atl_flags | SUBPIXEL_TEXT_FLAG) : (atl_flags & ~SUBPIXEL_TEXT_FLAG);
+	}
+	public /*native*/ void setUnderlineText(boolean underlineText) {
+		atl_flags = underlineText ? (atl_flags | UNDERLINE_TEXT_FLAG) : (atl_flags & ~UNDERLINE_TEXT_FLAG);
+	}
+	public /*native*/ void setStrikeThruText(boolean strikeThruText) {
+		atl_flags = strikeThruText ? (atl_flags | STRIKE_THRU_TEXT_FLAG) : (atl_flags & ~STRIKE_THRU_TEXT_FLAG);
+	}
+	public /*native*/ void setFakeBoldText(boolean fakeBoldText) {
+		atl_flags = fakeBoldText ? (atl_flags | FAKE_BOLD_TEXT_FLAG) : (atl_flags & ~FAKE_BOLD_TEXT_FLAG);
+	}
 
 	public float getStrokeWidth() {
 		return native_get_stroke_width(paint);
 	}
 
-	public /*native*/ float getStrokeMiter() { return 0; }
-	public /*native*/ void setStrokeMiter(float miter) {}
+	public /*native*/ float getStrokeMiter() { return atl_stroke_miter; }
+	public /*native*/ void setStrokeMiter(float miter) { atl_stroke_miter = miter; }
 	public /*native*/ float getTextSize() {
 		return native_get_text_size(paint);
 	}
 
-	public /*native*/ float getTextScaleX() { return 0; }
-	public /*native*/ void setTextScaleX(float scaleX) {}
-	public /*native*/ float getTextSkewX() { return 0; }
-	public /*native*/ void setTextSkewX(float skewX) {}
+	public /*native*/ float getTextScaleX() { return atl_text_scale_x; }
+	public /*native*/ void setTextScaleX(float scaleX) { atl_text_scale_x = scaleX; }
+	public /*native*/ float getTextSkewX() { return atl_text_skew_x; }
+	public /*native*/ void setTextSkewX(float skewX) { atl_text_skew_x = skewX; }
 
 	public /*native*/ float descent() { return 0; }
 	public float getFontMetrics(FontMetrics metrics) {
@@ -246,7 +321,13 @@ public class Paint {
 		return native_get_font_metrics_int(paint, fmi);
 	}
 
-	public void setShadowLayer(float radius, float dx, float dy, int color) {}
+	/* AOSP keeps the layer's radius and hasShadowLayer() tests radius > 0;
+	 * the fork's Gsk drawing does not paint the shadow yet (text-and-fonts
+	 * step 8 family), but apps branch on hasShadowLayer(), so the radius is
+	 * stored rather than the answer being hard-coded false. */
+	public void setShadowLayer(float radius, float dx, float dy, int color) {
+		atl_shadow_radius = radius;
+	}
 
 	public Xfermode setXfermode(Xfermode xfermode) {
 		this.xfermode = xfermode;
@@ -333,22 +414,29 @@ public class Paint {
 		return shader;
 	}
 
+	/* AOSP keeps the effect and, unlike the fork, getPathEffect() returns
+	 * the same object the app set (never a fresh empty one) and
+	 * setPathEffect() returns the *previous* effect. */
 	public PathEffect getPathEffect() {
-		return new PathEffect();
+		return atl_path_effect;
 	}
 
 	public PathEffect setPathEffect(PathEffect effect) {
-		return effect;
+		PathEffect old = atl_path_effect;
+		atl_path_effect = effect;
+		return old;
 	}
 
 	public int breakText(char[] text, int index, int count, float maxWidth, float[] measuredWidth) { return 10; }
 	public int breakText(String text, boolean measureForwards, float maxWidth, float[] measuredWidth) { return 10; }
 	public int breakText(CharSequence text, int start, int end, boolean measureForwards, float maxWidth, float[] measuredWidth) { return 10; }
 
-	public void clearShadowLayer() {}
+	public void clearShadowLayer() {
+		atl_shadow_radius = 0.0f;
+	}
 
 	public boolean hasShadowLayer() {
-		return false;
+		return atl_shadow_radius > 0.0f;
 	}
 
 	public FontMetrics getFontMetrics() {
@@ -375,7 +463,7 @@ public class Paint {
 		this.color_filter = paint.color_filter;
 	}
 
-	public boolean isFilterBitmap() { return false; }
+	public boolean isFilterBitmap() { return (atl_flags & FILTER_BITMAP_FLAG) != 0; }
 
 	public Cap getStrokeCap() {
 		return Cap.values[native_get_stroke_cap(paint)];
@@ -423,7 +511,7 @@ public class Paint {
 	public MaskFilter setMaskFilter(MaskFilter filter) { return filter; }
 
 	public boolean isFakeBoldText() {
-		return false;
+		return (atl_flags & FAKE_BOLD_TEXT_FLAG) != 0;
 	}
 
 	public void setFontFeatureSettings(String settings) {}
