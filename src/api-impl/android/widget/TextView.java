@@ -145,7 +145,9 @@ public class TextView extends View {
 	}
 
 	public void setText(CharSequence text, BufferType type) {
-		this.text = text == null ? "" : text;
+		CharSequence old = this.text;
+		CharSequence next = text == null ? "" : text;
+		this.text = next;
 		if (hint != null && this.text.length() == 0)
 			native_setText(hint.toString());
 		else
@@ -155,6 +157,23 @@ public class TextView extends View {
 			native_set_markup(1);
 		if (!isLayoutRequested())
 			requestLayout();
+		sendTextChanged(old, next);
+	}
+
+	private void sendTextChanged(CharSequence old, CharSequence next) {
+		if (watchers == null)
+			return;
+		/* copy first: a watcher may add/remove listeners mid-dispatch,
+		 * like AOSP iterating a snapshot. */
+		java.util.ArrayList<TextWatcher> snapshot =
+				new java.util.ArrayList<>(watchers);
+		for (TextWatcher w : snapshot)
+			w.beforeTextChanged(old, 0, old.length(), next.length());
+		for (TextWatcher w : snapshot)
+			w.onTextChanged(next, 0, old.length(), next.length());
+		Editable e = (next instanceof Editable) ? (Editable) next : null;
+		for (TextWatcher w : snapshot)
+			w.afterTextChanged(e);
 	}
 
 	public void setText(char[] text, int start, int len) {
@@ -324,7 +343,17 @@ public class TextView extends View {
 	protected boolean isPasswordMasked() {
 		return transformationMethod instanceof android.text.method.PasswordTransformationMethod;
 	}
-	public void setFilters(InputFilter[] filters) {}
+	/* AOSP keeps mFilters (getFilters never hands out a fresh empty
+	 * array) and mTextIsSelectable (isTextSelectable reflects it,
+	 * default false; the fork always said true). */
+	private InputFilter[] atl_filters = new InputFilter[0];
+	private boolean textIsSelectable = false;
+
+	public void setFilters(InputFilter[] filters) {
+		atl_filters = filters != null ? filters : new InputFilter[0];
+	}
+
+	public InputFilter[] getFilters() { return atl_filters; }
 	public void setCursorVisible(boolean visible) {}
 	public void setImeOptions(int imeOptions) {
 		this.imeOptions = imeOptions;
@@ -345,8 +374,27 @@ public class TextView extends View {
 		return paint;
 	}
 
-	public void addTextChangedListener(TextWatcher watcher) {}
-	public void removeTextChangedListener(TextWatcher watcher) {}
+	/* AOSP keeps the watchers in mListeners for plain (NORMAL) text and
+	 * dispatches them from the setText/append path: beforeTextChanged(
+	 * old, 0, oldLen, newLen), onTextChanged(new, 0, oldLen, newLen),
+	 * afterTextChanged(Editable or null for a non-Editable buffer --
+	 * that null is real Android behaviour for BufferType.NORMAL).
+	 * The fork accepted the listener and never called it, so input
+	 * validation and live-counter UIs simply never fired. */
+	private java.util.ArrayList<TextWatcher> watchers;
+
+	public void addTextChangedListener(TextWatcher watcher) {
+		if (watcher == null)
+			return;
+		if (watchers == null)
+			watchers = new java.util.ArrayList<>();
+		watchers.add(watcher);
+	}
+
+	public void removeTextChangedListener(TextWatcher watcher) {
+		if (watchers != null)
+			watchers.remove(watcher);
+	}
 	public void setOnEditorActionListener(TextView.OnEditorActionListener l) {}
 
 	public TransformationMethod getTransformationMethod() {
@@ -377,8 +425,8 @@ public class TextView extends View {
 	/* AOSP keeps a single mMinimum/mMaximum pair shared by setWidth/
 	 * setHeight/setMinWidth/setMaxWidth (the *Mode fields say which
 	 * axis it applies to); the fork mirrors that, defaults -1 = UNSET. */
-	private int minWidth = 0;               // AOSP mMinimum
-	private int maxWidth = -1;              // AOSP mMaximum
+	private int minWidth = -1;              // AOSP mMinimum, MINIMUM_UNSET
+	private int maxWidth = -1;              // AOSP mMaximum, MAXIMUM_UNSET
 	private TextUtils.TruncateAt ellipsize;
 	private float lineSpacingAdd = 0.f;
 	private float lineSpacingMultiplier = 1.f;
@@ -536,8 +584,6 @@ public class TextView extends View {
 		onInputTypeChanged();
 	}
 
-	public InputFilter[] getFilters() { return new InputFilter[0]; }
-
 	public int getMaxLines() { return maxLines; }
 
 	public void setCompoundDrawablesRelative(Drawable start, Drawable top, Drawable end, Drawable bottom) {
@@ -550,7 +596,9 @@ public class TextView extends View {
 
 	public void setMovementMethod(MovementMethod method) {}
 
-	public void setTextIsSelectable(boolean selectable) {}
+	public void setTextIsSelectable(boolean selectable) {
+		textIsSelectable = selectable;
+	}
 
 	public MovementMethod getMovementMethod() {
 		return new BaseMovementMethod();
@@ -618,7 +666,10 @@ public class TextView extends View {
 
 	public boolean getLinksClickable() { return true; }
 
-	public boolean isTextSelectable() { return true; }
+	/* AOSP's mTextIsSelectable default is false (movement method and
+	 * inputType can flip it in real Android; here the explicit setter
+	 * drives it). */
+	public boolean isTextSelectable() { return textIsSelectable; }
 
 	public void setCompoundDrawablesWithIntrinsicBounds(int left, int top, int right, int bottom) {
 		final Context c = getContext();
@@ -693,21 +744,32 @@ public class TextView extends View {
 
 	public TextUtils.TruncateAt getEllipsize() { return ellipsize; }
 
-	public void setLines(int lines) {}
-
-	public int getMinLines() {
-		return -1;
+	/* AOSP setLines(): mMinimum = mMaximum = lines (EXACTLY modes);
+	 * setMinLines(): mMinimum = lines. */
+	public void setLines(int lines) {
+		minWidth = lines;
+		maxWidth = lines;
+		this.maxLines = lines;
 	}
 
-	public void setMinLines(int lines) {}
+	public void setMinLines(int lines) {
+		minWidth = lines;
+	}
+
+	/* AOSP: mMinimum when set, -1 (MINIMUM_UNSET) otherwise. */
+	public int getMinLines() {
+		return minWidth;
+	}
 
 	public void setSelectAllOnFocus(boolean selectAllOnFocus) {}
 
 	public int getCompoundDrawablePadding() { return 0; }
 
-	public int getPaintFlags() { return 0; }
+	/* AOSP reads/writes getPaint().getFlags(); the fork had constants on
+	 * both sides (Paint itself now stores the word, see Paint.java). */
+	public int getPaintFlags() { return getPaint().getFlags(); }
 
-	public void setPaintFlags(int flags) {}
+	public void setPaintFlags(int flags) { getPaint().setFlags(flags); }
 
 	public int getLineHeight() {
 		return 10; // FIXME
@@ -776,7 +838,11 @@ public class TextView extends View {
 
 	public int getTotalPaddingBottom() { return 0; }
 
-	public void setShadowLayer(float radius, float dx, float dy, int color) {}
+	/* AOSP forwards to the TextPaint (which now stores the radius,
+	 * see Paint.java); the fork dropped the call. */
+	public void setShadowLayer(float radius, float dx, float dy, int color) {
+		getPaint().setShadowLayer(radius, dx, dy, color);
+	}
 
 	public int getBreakStrategy() {
 		return break_strategy;
