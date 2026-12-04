@@ -99,10 +99,37 @@ public class URLUtil {
         return urlWithScheme;
     }
 
-    /* AOSP deprecated: UTF-8 decode of raw bytes. */
+    /* AOSP deprecated: percent-decode raw bytes (the %xx runs are
+     * written back into the byte buffer; a non-digit after % or a
+     * truncated run throws IllegalArgumentException, as in AOSP).
+     * The earlier fork returned the UTF-8 String instead - wrong
+     * signature against the API-33 baseline. */
     @Deprecated
-    public static String decode(byte[] utf8) throws UnsupportedEncodingException {
-        return new String(utf8, "UTF-8");
+    public static byte[] decode(byte[] utf8) throws IllegalArgumentException {
+        byte[] output = new byte[utf8.length];
+        int outIndex = 0;
+        for (int index = 0; index < utf8.length; index++) {
+            byte ch = utf8[index];
+            if (ch == '%') {
+                /* AOSP requires two hex digits after '%'. */
+                if (index + 2 >= utf8.length) {
+                    throw new IllegalArgumentException(
+                            "Incomplete URI encoding near byte " + index);
+                }
+                int hi = Character.digit((char) utf8[index + 1], 16);
+                int lo = Character.digit((char) utf8[index + 2], 16);
+                if (hi < 0 || lo < 0) {
+                    throw new IllegalArgumentException(
+                            "Illegal URI byte encoding near byte " + index);
+                }
+                ch = (byte) ((hi << 4) | lo);
+                index += 2;
+            }
+            output[outIndex++] = ch;
+        }
+        byte[] result = new byte[outIndex];
+        System.arraycopy(output, 0, result, 0, outIndex);
+        return result;
     }
 
     /* AOSP: drop the anchor fragment (#...). */
