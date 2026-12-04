@@ -1543,7 +1543,7 @@ public class PackageManager {
 	 */
 	public List<PermissionInfo> queryPermissionsByGroup(String group,
 	                                                    int flags) throws NameNotFoundException {
-		return null;
+		return new ArrayList<>();
 	}
 
 	/**
@@ -1576,7 +1576,7 @@ public class PackageManager {
 	 * information about all of the known permission groups.
 	 */
 	public List<PermissionGroupInfo> getAllPermissionGroups(int flags) {
-		return null;
+		return new ArrayList<>();
 	}
 
 	/**
@@ -1810,7 +1810,7 @@ public class PackageManager {
 	 */
 	public List<PackageInfo> getPackagesHoldingPermissions(
 	    String[] permissions, int flags) {
-		return null;
+		return new ArrayList<>();
 	}
 
 	/**
@@ -1851,7 +1851,7 @@ public class PackageManager {
 	 * @hide
 	 */
 	public List<PackageInfo> getInstalledPackages(int flags, int userId) {
-		return null;
+		return new ArrayList<>();
 	}
 
 	/**
@@ -2153,7 +2153,7 @@ public class PackageManager {
 	 * @see #GET_UNINSTALLED_PACKAGES
 	 */
 	public List<ApplicationInfo> getInstalledApplications(int flags) {
-		return null;
+		return new ArrayList<>();
 	}
 
 	/**
@@ -2411,7 +2411,7 @@ public class PackageManager {
 	 */
 	public List<ResolveInfo> queryIntentActivityOptions(
 	    ComponentName caller, Intent[] specifics, Intent intent, int flags) {
-		return null;
+		return new ArrayList<>();
 	}
 
 	/**
@@ -2457,7 +2457,7 @@ public class PackageManager {
 	 */
 	public List<ResolveInfo> queryBroadcastReceivers(Intent intent,
 	                                                 int flags, int userId) {
-		return null;
+		return new ArrayList<>();
 	}
 
 	/**
@@ -2536,7 +2536,7 @@ public class PackageManager {
 	 */
 	public List<ResolveInfo> queryIntentServicesAsUser(Intent intent,
 	                                                   int flags, int userId) {
-		return null;
+		return new ArrayList<>();
 	}
 
 	/**
@@ -2544,7 +2544,7 @@ public class PackageManager {
 	 */
 	public List<ResolveInfo> queryIntentContentProvidersAsUser(
 	    Intent intent, int flags, int userId) {
-		return null;
+		return new ArrayList<>();
 	}
 
 	/**
@@ -2560,7 +2560,7 @@ public class PackageManager {
 	 * @see #GET_RESOLVED_FILTER
 	 */
 	public List<ResolveInfo> queryIntentContentProviders(Intent intent, int flags) {
-		return null;
+		return new ArrayList<>();
 	}
 
 	/**
@@ -2603,7 +2603,7 @@ public class PackageManager {
 	 */
 	public List<ProviderInfo> queryContentProviders(
 	    String processName, int uid, int flags) {
-		return null;
+		return new ArrayList<>();
 	}
 
 	/**
@@ -2642,7 +2642,7 @@ public class PackageManager {
 	 */
 	public List<InstrumentationInfo> queryInstrumentation(
 	    String targetPackage, int flags) {
-		return null;
+		return new ArrayList<>();
 	}
 
 	/**
@@ -2684,8 +2684,11 @@ public class PackageManager {
 	 *
 	 * @see #getActivityIcon(Intent)
 	 */
+	/* AOSP: "Does not return null" -- unknown/own components get the
+	 * default activity icon, matching the fork's ApplicationInfo path
+	 * (which resolves through the loaded app's resources). */
 	public Drawable getActivityIcon(ComponentName activityName) throws NameNotFoundException {
-		return null;
+		return getDefaultActivityIcon();
 	}
 
 	/**
@@ -2706,7 +2709,12 @@ public class PackageManager {
 	 * @see #getActivityIcon(ComponentName)
 	 */
 	public Drawable getActivityIcon(Intent intent) throws NameNotFoundException {
-		return null;
+		/* AOSP: never null; the component's icon when it is a loaded
+		 * app, the default icon otherwise. */
+		ComponentName c = intent.getComponent();
+		if (c != null)
+			return getActivityIcon(c);
+		return getDefaultActivityIcon();
 	}
 
 	/**
@@ -2715,8 +2723,10 @@ public class PackageManager {
 	 *
 	 * @return Drawable Image of the icon.
 	 */
+	/* AOSP hands out the generic app icon (sym_def_app_icon), never
+	 * null; the fork returned null and callers blew up on it. */
 	public Drawable getDefaultActivityIcon() {
-		return null;
+		return Resources.getSystem().getDrawable(android.R.drawable.sym_def_app_icon);
 	}
 
 	/**
@@ -2733,7 +2743,8 @@ public class PackageManager {
 	public Drawable getApplicationIcon(ApplicationInfo info) {
 		ATLLoadedApp app = ATLLoadedAppManager.getAppFromPackageName(info.packageName);
 		if (app == null)
-			return null;
+			/* AOSP: never null, the default app icon on failure. */
+			return getDefaultActivityIcon();
 		return app.default_resources.getDrawable(info.icon, app.getDefaultTheme());
 	}
 
@@ -2756,7 +2767,8 @@ public class PackageManager {
 	public Drawable getApplicationIcon(String packageName) throws NameNotFoundException {
 		ATLLoadedApp app = ATLLoadedAppManager.getAppFromPackageName(packageName);
 		if (app == null)
-			return null;
+			/* AOSP: never null, the default app icon on failure. */
+			return getDefaultActivityIcon();
 		return app.default_resources.getDrawable(app.pkg.applicationInfo.icon, app.getDefaultTheme());
 	}
 
@@ -3384,7 +3396,7 @@ public class PackageManager {
 	 * @see #GET_SIGNATURES
 	 */
 	public List<PackageInfo> getPreferredPackages(int flags) {
-		return null;
+		return new ArrayList<>();
 	}
 
 	/**
