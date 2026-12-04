@@ -382,7 +382,10 @@ public class ViewGroup extends View implements ViewParent, ViewManager {
 	}
 
 	protected boolean checkLayoutParams(LayoutParams params) {
-		return true;
+		/* AOSP ViewGroup.checkLayoutParams: null is the only failure the
+		 * base class can detect; subclasses override with their own type
+		 * checks. The fork accepted null. */
+		return params != null;
 	}
 
 	public LayoutTransition getLayoutTransition() {
@@ -482,7 +485,28 @@ public class ViewGroup extends View implements ViewParent, ViewManager {
 
 	public View getFocusedChild() { return null; }
 
-	public int getDescendantFocusability() { return 0; }
+	/* AOSP stores mDescendantFocusability (default FOCUS_BEFORE_DESCENDANTS)
+	 * and mTransitionGroup / mChildrenDrawingOrderEnabled; the fork had the
+	 * getters returning constants and setDescendantFocusability missing
+	 * entirely, so a parent declaring FOCUS_BLOCK_DESCENDANTS (dialogs,
+	 * Compose focus ordering) round-tripped to 0. */
+	private int descendantFocusability = FOCUS_BEFORE_DESCENDANTS;
+
+	public void setDescendantFocusability(int focusability) {
+		/* AOSP rejects anything but the three constants. */
+		switch (focusability) {
+		case FOCUS_BEFORE_DESCENDANTS:
+		case FOCUS_AFTER_DESCENDANTS:
+		case FOCUS_BLOCK_DESCENDANTS:
+			break;
+		default:
+			throw new IllegalArgumentException(
+				"must be one of FOCUS_BEFORE_DESCENDANTS, FOCUS_AFTER_DESCENDANTS, FOCUS_BLOCK_DESCENDANTS");
+		}
+		descendantFocusability = focusability;
+	}
+
+	public int getDescendantFocusability() { return descendantFocusability; }
 
 	public void startViewTransition(View view) {}
 	public void endViewTransition(View view) {}
@@ -504,14 +528,20 @@ public class ViewGroup extends View implements ViewParent, ViewManager {
 		}
 	}
 
-	protected void setChildrenDrawingOrderEnabled(boolean enabled) {}
+	private boolean childrenDrawingOrderEnabled;
+
+	protected void setChildrenDrawingOrderEnabled(boolean enabled) {
+		/* AOSP stores the flag (drawing itself would use
+		 * getChildDrawingOrder()); the getter must report it back. */
+		childrenDrawingOrderEnabled = enabled;
+	}
 
 	public void requestDisallowInterceptTouchEvent(boolean disallowIntercept) {
 		for (ViewGroup iter = this; iter != null; iter = iter.parent instanceof ViewGroup ? (ViewGroup)iter.parent : null)
 			iter.disallowIntercept = disallowIntercept;
 	}
 
-	protected boolean isChildrenDrawingOrderEnabled() { return false; }
+	protected boolean isChildrenDrawingOrderEnabled() { return childrenDrawingOrderEnabled; }
 
 	@Override
 	public boolean onStartNestedScroll(View child, View target, int nestedScrollAxes) {
@@ -662,7 +692,10 @@ public class ViewGroup extends View implements ViewParent, ViewManager {
 
 	protected void cleanupLayoutState(View child) {}
 
-	public boolean shouldDelayChildPressedState() { return false; }
+	/* AOSP's base ViewGroup returns true (list/adapter subclasses override
+	 * with false to delay the pressed-state until the touch ends); the
+	 * fork's constant false inverted the default for every other group. */
+	public boolean shouldDelayChildPressedState() { return true; }
 
 	public void removeAllViewsInLayout() {
 		for (int i = getChildCount() - 1; i >= 0; i--) {
@@ -691,7 +724,15 @@ public class ViewGroup extends View implements ViewParent, ViewManager {
 
 	public boolean getClipToPadding() { return clipToPadding; }
 
-	public boolean isTransitionGroup() { return false; }
+	/* AOSP keeps mTransitionGroup (setTransitionGroup, API 21); both the
+	 * setter was missing and the getter was a constant. */
+	private boolean transitionGroup;
+
+	public void setTransitionGroup(boolean transitionGroup) {
+		this.transitionGroup = transitionGroup;
+	}
+
+	public boolean isTransitionGroup() { return transitionGroup; }
 
 	public static class LayoutParams {
 		public static final int FILL_PARENT = -1;
