@@ -156,6 +156,20 @@ JNIEXPORT void JNICALL Java_android_webkit_WebSettings_native_1set_1allow_1unive
 		webkit_settings_set_allow_universal_access_from_file_urls(settings, allow);
 }
 
+JNIEXPORT void JNICALL Java_android_webkit_WebSettings_native_1set_1allow_1file_1access_1from_1file_1urls(JNIEnv *env, jobject this, jlong widget_ptr, jboolean allow)
+{
+	WebKitSettings *settings = webview_settings(widget_ptr);
+	if (settings)
+		webkit_settings_set_allow_file_access_from_file_urls(settings, allow);
+}
+
+JNIEXPORT void JNICALL Java_android_webkit_WebSettings_native_1set_1app_cache_enabled(JNIEnv *env, jobject this, jlong widget_ptr, jboolean enabled)
+{
+	WebKitSettings *settings = webview_settings(widget_ptr);
+	if (settings)
+		webkit_settings_set_enable_offline_web_application_cache(settings, enabled);
+}
+
 JNIEXPORT void JNICALL Java_android_webkit_WebView_native_1loadUrl(JNIEnv *env, jobject this, jlong widget_ptr, jstring url)
 {
 	if (!getenv("ATL_UGLY_ENABLE_WEBVIEW"))

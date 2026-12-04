@@ -79,6 +79,22 @@ JNIEXPORT void JNICALL Java_android_webkit_WebSettings_native_1set_1javascript_1
 JNIEXPORT void JNICALL Java_android_webkit_WebSettings_native_1set_1allow_1universal_1access_1from_1file_1urls
   (JNIEnv *, jobject, jlong, jboolean);
 
+/*
+ * Class:     android_webkit_WebSettings
+ * Method:    native_set_allow_file_access_from_file_urls
+ * Signature: (JZ)V
+ */
+JNIEXPORT void JNICALL Java_android_webkit_WebSettings_native_1set_1allow_1file_1access_1from_1file_1urls
+  (JNIEnv *, jobject, jlong, jboolean);
+
+/*
+ * Class:     android_webkit_WebSettings
+ * Method:    native_set_app_cache_enabled
+ * Signature: (JZ)V
+ */
+JNIEXPORT void JNICALL Java_android_webkit_WebSettings_native_1set_1app_cache_enabled
+  (JNIEnv *, jobject, jlong, jboolean);
+
 #ifdef __cplusplus
 }
 #endif
