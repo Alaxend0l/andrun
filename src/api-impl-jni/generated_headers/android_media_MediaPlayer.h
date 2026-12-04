@@ -55,6 +55,62 @@ JNIEXPORT jint JNICALL Java_android_media_MediaPlayer_native_1getDuration
 JNIEXPORT jint JNICALL Java_android_media_MediaPlayer_native_1getCurrentPosition
   (JNIEnv *, jclass, jlong);
 
+/*
+ * Class:     android_media_MediaPlayer
+ * Method:    native_stop
+ * Signature: (J)V
+ */
+JNIEXPORT void JNICALL Java_android_media_MediaPlayer_native_1stop
+  (JNIEnv *, jclass, jlong);
+
+/*
+ * Class:     android_media_MediaPlayer
+ * Method:    native_pause
+ * Signature: (J)V
+ */
+JNIEXPORT void JNICALL Java_android_media_MediaPlayer_native_1pause
+  (JNIEnv *, jclass, jlong);
+
+/*
+ * Class:     android_media_MediaPlayer
+ * Method:    native_isPlaying
+ * Signature: (J)Z
+ */
+JNIEXPORT jboolean JNICALL Java_android_media_MediaPlayer_native_1isPlaying
+  (JNIEnv *, jclass, jlong);
+
+/*
+ * Class:     android_media_MediaPlayer
+ * Method:    native_seekTo
+ * Signature: (JI)V
+ */
+JNIEXPORT void JNICALL Java_android_media_MediaPlayer_native_1seekTo
+  (JNIEnv *, jclass, jlong, jint);
+
+/*
+ * Class:     android_media_MediaPlayer
+ * Method:    native_setVolume
+ * Signature: (JFF)V
+ */
+JNIEXPORT void JNICALL Java_android_media_MediaPlayer_native_1setVolume
+  (JNIEnv *, jclass, jlong, jfloat, jfloat);
+
+/*
+ * Class:     android_media_MediaPlayer
+ * Method:    native_setLooping
+ * Signature: (JZ)V
+ */
+JNIEXPORT void JNICALL Java_android_media_MediaPlayer_native_1setLooping
+  (JNIEnv *, jclass, jlong, jboolean);
+
+/*
+ * Class:     android_media_MediaPlayer
+ * Method:    native_release
+ * Signature: (J)V
+ */
+JNIEXPORT void JNICALL Java_android_media_MediaPlayer_native_1release
+  (JNIEnv *, jclass, jlong);
+
 #ifdef __cplusplus
 }
 #endif
