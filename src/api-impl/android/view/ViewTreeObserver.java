@@ -342,7 +342,7 @@ public final class ViewTreeObserver {
 		}
 
 		if (observer.mOnGlobalLayoutListeners != null && observer.mOnGlobalLayoutListeners.size() > 0) {
-			if (mOnGlobalLayoutListeners == null || mOnGlobalLayoutListeners.size() == 0)
+			if (onGlobalLayout_signal_handle == 0)
 				native_set_have_global_layout_listeners(true);
 
 			if (mOnGlobalLayoutListeners != null) {
@@ -353,7 +353,7 @@ public final class ViewTreeObserver {
 		}
 
 		if (observer.mOnPreDrawListeners != null && observer.mOnPreDrawListeners.size() > 0) {
-			if (mOnPreDrawListeners == null || mOnPreDrawListeners.size() == 0)
+			if (onPreDraw_signal_handle == 0)
 				native_set_have_predraw_listeners(true);
 
 			if (mOnPreDrawListeners != null) {
@@ -507,7 +507,16 @@ public final class ViewTreeObserver {
 			mOnGlobalLayoutListeners = new CopyOnWriteArray<OnGlobalLayoutListener>();
 		}
 
-		if (mOnGlobalLayoutListeners.size() == 0) {
+		/* AOSP guards this with mGlobalLayoutListenersRegistered; this
+		 * fork's registration flag is the native signal handle the C
+		 * side stores back into this field. Guarding on the list size
+		 * instead can send a second `true` while the handle is still
+		 * connected (removeOnGlobalLayoutListener returns early for a
+		 * null list, leaving the handle up after mergeMergeableChildren
+		 * set it), which the native side treated as an "invalid state"
+		 * and exit(1)-ed the process — AnkiDroid hitting it on deck
+		 * open right after its ProgressDialog ("Processing…"). */
+		if (onGlobalLayout_signal_handle == 0) {
 			native_set_have_global_layout_listeners(true);
 		}
 
@@ -563,7 +572,10 @@ public final class ViewTreeObserver {
 			mOnPreDrawListeners = new CopyOnWriteArray<OnPreDrawListener>();
 		}
 
-		if (mOnPreDrawListeners.size() == 0) {
+		/* AOSP's mPreDrawListenersRegistered equivalent is the native
+		 * predraw signal handle here; see addOnGlobalLayoutListener.
+		 * (The `listener.onPreDraw()` "haxx" below is unchanged.) */
+		if (onPreDraw_signal_handle == 0) {
 			native_set_have_predraw_listeners(true);
 		}
 
@@ -769,10 +781,13 @@ public final class ViewTreeObserver {
 	 * @hide
 	 */
 	private void kill() {
-		/* clear any callbacks */
-		if (mOnGlobalLayoutListeners != null && mOnGlobalLayoutListeners.size() > 0)
+		/* clear any callbacks: the signal-handle fields are this fork's
+		 * registration flags (AOSP's mGlobalLayoutListenersRegistered
+		 * equivalents), so they decide whether a native disconnect is
+		 * pending, not the list sizes. */
+		if (onGlobalLayout_signal_handle != 0)
 			native_set_have_global_layout_listeners(false);
-		if (mOnPreDrawListeners != null && mOnPreDrawListeners.size() > 0)
+		if (onPreDraw_signal_handle != 0)
 			native_set_have_predraw_listeners(false);
 		mAlive = false;
 	}
