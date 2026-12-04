@@ -308,6 +308,14 @@ public class WebSettings {
         native_set_zoom_level(webview, textZoom / 100.0f);
     }
 
+    /* WebView.zoomBy/setInitialScale keep the Java-side scale and
+     * drive the engine through this (WebKit2 has no get_zoom_level
+     * binding the view could read back). */
+    void applyZoomLevel(float scale) {
+        mTextZoom = (int) (scale * 100);
+        native_set_zoom_level(webview, scale);
+    }
+
     public int getTextZoom() {
         return mTextZoom;
     }

@@ -235,6 +235,15 @@ JNIEXPORT void JNICALL Java_android_webkit_WebView_native_1stopLoading(JNIEnv *e
 	webkit_web_view_stop_loading(_PTR(widget_ptr));
 }
 
+/* reload: webkit_web_view_reload re-requests the current URL
+ * (AOSP reload() semantics; no override of the cache mode). */
+JNIEXPORT void JNICALL Java_android_webkit_WebView_native_1reload(JNIEnv *env, jobject this, jlong widget_ptr)
+{
+	if (!getenv("ATL_UGLY_ENABLE_WEBVIEW"))
+		return;
+	webkit_web_view_reload(_PTR(widget_ptr));
+}
+
 /* onPause/onResume: AOSP pauses drawing/timers. WebKitGTK 6.0 has
  * no freeze/thaw (that was WebKit1-era), so there is nothing to
  * pause at the web-process level; isPaused() reports false to match

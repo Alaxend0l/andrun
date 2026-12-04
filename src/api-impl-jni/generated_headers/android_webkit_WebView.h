@@ -301,6 +301,22 @@ extern "C" {
 #define android_webkit_WebView_FLAG_IS_TRANSITION_GROUP_SET 33554432L
 #undef android_webkit_WebView_FLAG_TOUCHSCREEN_BLOCKS_FOCUS
 #define android_webkit_WebView_FLAG_TOUCHSCREEN_BLOCKS_FOCUS 67108864L
+#undef android_webkit_WebView_RENDERER_PRIORITY_WAIVED
+#define android_webkit_WebView_RENDERER_PRIORITY_WAIVED 0L
+#undef android_webkit_WebView_RENDERER_PRIORITY_BOUND
+#define android_webkit_WebView_RENDERER_PRIORITY_BOUND 1L
+#undef android_webkit_WebView_RENDERER_PRIORITY_IMPORTANT
+#define android_webkit_WebView_RENDERER_PRIORITY_IMPORTANT 2L
+#undef android_webkit_WebView_LOAD_STARTED
+#define android_webkit_WebView_LOAD_STARTED 0L
+#undef android_webkit_WebView_LOAD_REDIRECTED
+#define android_webkit_WebView_LOAD_REDIRECTED 1L
+#undef android_webkit_WebView_LOAD_COMMITTED
+#define android_webkit_WebView_LOAD_COMMITTED 2L
+#undef android_webkit_WebView_LOAD_CONTENT_LOADED
+#define android_webkit_WebView_LOAD_CONTENT_LOADED 3L
+#undef android_webkit_WebView_LOAD_FINISHED
+#define android_webkit_WebView_LOAD_FINISHED 4L
 /*
  * Class:     android_webkit_WebView
  * Method:    native_constructor
@@ -339,6 +355,14 @@ JNIEXPORT jboolean JNICALL Java_android_webkit_WebView_native_1evaluateJavascrip
  * Signature: (J)V
  */
 JNIEXPORT void JNICALL Java_android_webkit_WebView_native_1stopLoading
+  (JNIEnv *, jobject, jlong);
+
+/*
+ * Class:     android_webkit_WebView
+ * Method:    native_reload
+ * Signature: (J)V
+ */
+JNIEXPORT void JNICALL Java_android_webkit_WebView_native_1reload
   (JNIEnv *, jobject, jlong);
 
 /*
