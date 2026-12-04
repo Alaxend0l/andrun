@@ -1503,12 +1503,19 @@ public class View implements Drawable.Callback {
 	}
 
 	/* AOSP API 26 getter pair for the flags above; isFocusable() already
-	 * returns ATL's focusable state. */
+	 * returns ATL's focusable state. The classic isFocusableInTouchMode()
+	 * getter (API 1 companion of setFocusableInTouchMode) was missing:
+	 * AnkiDroid's Reviewer hit NoSuchMethodError on it (ACRA
+	 * 2026-12-04T08:00, oneplus12). */
 	public boolean getFocusable() {
 		return atl_focusable;
 	}
 
 	public boolean getFocusableInTouchMode() {
+		return atl_focusable_in_touch_mode;
+	}
+
+	public boolean isFocusableInTouchMode() {
 		return atl_focusable_in_touch_mode;
 	}
 	public final boolean requestFocus() {
