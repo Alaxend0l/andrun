@@ -269,7 +269,10 @@ public class TextView extends View {
 		if (typeface.isItalic())
 			native_addClass(widget, "ATL-font-italic");
 	}
-	public void setLineSpacing(float add, float mult) {}
+	public void setLineSpacing(float add, float mult) {
+		lineSpacingAdd = add;
+		lineSpacingMultiplier = mult;
+	}
 	public final void setLinksClickable(boolean whether) {}
 
 	/* the text as shown: through the transformation method (e.g. password dots) */
@@ -365,29 +368,70 @@ public class TextView extends View {
 	 * has no rendering consequence from this flag yet. */
 	private boolean singleLine = false;
 
+	/* AOSP TextView keeps these on the widget (mMaximum, mMinimum,
+	 * mEllipsize, mLineSpacing*, mErrorText, selection on the Editable);
+	 * the setters were empty and the getters returned constants, so apps
+	 * round-tripping layout/text state read back lies (getMaxLines() = -1
+	 * after setMaxLines(3), getError() missing, getSelectionStart() = 0). */
+	private int maxLines = -1;              // AOSP MAX_LINES_UNSET
+	/* AOSP keeps a single mMinimum/mMaximum pair shared by setWidth/
+	 * setHeight/setMinWidth/setMaxWidth (the *Mode fields say which
+	 * axis it applies to); the fork mirrors that, defaults -1 = UNSET. */
+	private int minWidth = 0;               // AOSP mMinimum
+	private int maxWidth = -1;              // AOSP mMaximum
+	private TextUtils.TruncateAt ellipsize;
+	private float lineSpacingAdd = 0.f;
+	private float lineSpacingMultiplier = 1.f;
+	private CharSequence errorText;
+	private int selectionStart = 0;
+	private int selectionEnd = 0;
+
 	public boolean isSingleLine() {
 		return singleLine;
 	}
 
-	public void setSelection(int i) {}
-	public void setSelection(int i, int j) {}
+	/* AOSP clamps the caret to the text length (selection lives on the
+	 * Editable there); collapsed form sets both ends. */
+	public void setSelection(int i) {
+		setSelection(i, i);
+	}
+
+	public void setSelection(int i, int j) {
+		int len = text == null ? 0 : text.length();
+		selectionStart = Math.max(0, Math.min(i, len));
+		selectionEnd = Math.max(0, Math.min(j, len));
+	}
 
 	public int getSelectionStart() {
-		return 0;
+		return selectionStart;
 	}
 
 	public int getSelectionEnd() {
-		return 0;
+		return selectionEnd;
 	}
 
-	public void setEllipsize(TextUtils.TruncateAt truncateAt) {}
+	public void setEllipsize(TextUtils.TruncateAt truncateAt) {
+		ellipsize = truncateAt;
+	}
 
 	public void setTextAppearance(Context context, int appearance) {}
 
-	public void setMaxLines(int maxLines) {}
+	public void setMaxLines(int maxLines) {
+		this.maxLines = maxLines;
+	}
 
-	public void setMinWidth(int minWidth) {}
-	public void setMaxWidth(int maxWidth) {}
+	/* AOSP rejects negative sizes on the min/max width setters. */
+	public void setMinWidth(int minWidth) {
+		if (minWidth < 0)
+			throw new IllegalArgumentException("Must be positive");
+		this.minWidth = minWidth;
+	}
+
+	public void setMaxWidth(int maxWidth) {
+		if (maxWidth < 0)
+			throw new IllegalArgumentException("Must be positive");
+		this.maxWidth = maxWidth;
+	}
 
 	public Typeface getTypeface() { return typeface; }
 
@@ -494,7 +538,7 @@ public class TextView extends View {
 
 	public InputFilter[] getFilters() { return new InputFilter[0]; }
 
-	public int getMaxLines() { return -1; }
+	public int getMaxLines() { return maxLines; }
 
 	public void setCompoundDrawablesRelative(Drawable start, Drawable top, Drawable end, Drawable bottom) {
 		setCompoundDrawables(start, top, end, bottom);
@@ -516,7 +560,12 @@ public class TextView extends View {
 
 	public int getMinHeight() { return 0; }
 	public int getMinWidth() { return 0; }
-	public void setMinHeight(int minHeight) {}
+	/* AOSP setMinHeight(): mMinimum = minHeight (shared pair). */
+	public void setMinHeight(int minHeight) {
+		if (minHeight < 0)
+			throw new IllegalArgumentException("Must be positive");
+		this.minWidth = minHeight;
+	}
 	public void setMaxHeight(int maxHeight) {}
 
 	public void setHorizontallyScrolling(boolean whether) {}
@@ -626,7 +675,8 @@ public class TextView extends View {
 		return new SpannableStringBuilder(getText());
 	}
 
-	public int getMaxWidth() { return 1000; }
+	/* AOSP returns mMaximum (-1 when unset); the fork returned 1000. */
+	public int getMaxWidth() { return maxWidth; }
 
 	public void nullLayouts() {}
 
@@ -641,7 +691,7 @@ public class TextView extends View {
 		onInputTypeChanged();
 	}
 
-	public TextUtils.TruncateAt getEllipsize() { return null; }
+	public TextUtils.TruncateAt getEllipsize() { return ellipsize; }
 
 	public void setLines(int lines) {}
 
@@ -691,9 +741,9 @@ public class TextView extends View {
 		include_padding = includePadding;
 	}
 
-	public float getLineSpacingExtra() { return 0.f; }
+	public float getLineSpacingExtra() { return lineSpacingAdd; }
 
-	public float getLineSpacingMultiplier() { return 1.f; }
+	public float getLineSpacingMultiplier() { return lineSpacingMultiplier; }
 
 	public TextDirectionHeuristic getTextDirectionHeuristic() {
 		return TextDirectionHeuristics.LTR;
@@ -703,8 +753,19 @@ public class TextView extends View {
 		return new Bundle();
 	}
 
+	/* AOSP stores the error text (rendered with an error icon); the fork
+	 * only printed it and had no getError() to read back -- the log was
+	 * the stub, not part of the contract (D26). */
 	public void setError(CharSequence error) {
-		System.out.println("ERROR: " + error);
+		errorText = error;
+	}
+
+	public void setError(CharSequence error, Drawable icon) {
+		errorText = error;
+	}
+
+	public CharSequence getError() {
+		return errorText;
 	}
 
 	public int getTotalPaddingLeft() { return 0; }
@@ -731,8 +792,17 @@ public class TextView extends View {
 
 	public int getAutoLinkMask() { return 0; }
 
-	public void setWidth(int width) {}
-	public void setHeight(int height) {}
+	/* AOSP setWidth()/setHeight() pin mMinimum and mMaximum to the same
+	 * value (the shared pair, see above); the fork dropped both. */
+	public void setWidth(int width) {
+		minWidth = width;
+		maxWidth = width;
+	}
+
+	public void setHeight(int height) {
+		minWidth = height;
+		maxWidth = height;
+	}
 
 	public void setFreezesText(boolean freezesText) {}
 
