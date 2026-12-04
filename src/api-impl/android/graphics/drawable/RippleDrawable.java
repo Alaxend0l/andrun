@@ -7,11 +7,20 @@ import com.android.internal.R;
 public class RippleDrawable extends LayerDrawable {
 
 	public RippleDrawable(ColorStateList colorStateList, Drawable drawable, Drawable drawable2) {
+		/* D26: ATL has no ripple animation subsystem (no constant-size
+		 * ripple state animator on the GTK scene graph), so the ripple
+		 * color (colorStateList) and the mask layer (drawable2) have
+		 * nothing to animate and are not stored; the content drawable
+		 * is kept as the single layer and the pressed state is drawn
+		 * statically. */
 		super(drawable == null ? new Drawable[] {} : new Drawable[] {drawable});
 	}
 
 	RippleDrawable() {}
 
+	/* D26: no-op for the same reason as the constructor: the color only
+	 * parameterizes the missing ripple animation; no AOSP field backs it,
+	 * and there is no getter to contradict. */
 	public void setColor(ColorStateList colorStateList) {}
 
 	/* AOSP: ripple radius in px, RADIUS_AUTO (-1) = from the bounds. Stored; ATL
